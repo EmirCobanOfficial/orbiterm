@@ -353,14 +353,17 @@ function createOverlay({ dataDir, claudeDir, live, accounts }) {
         case 'listDir': return listDir(body.path);
         case 'places': return places();
         case 'gitInfo': return gitInfo(body.path);
-        // The Claude accounts for the picker's chip (only shown with two or more), and the one last used in a folder's repo.
+        // The Claude accounts for the picker's chip (only shown with two or more), and `last`, the one the chip starts on: the
+        // account last picked in the folder's repo or the folder, else the one picked last anywhere.
         case 'claudeAccounts': {
           if (!accounts) return null;
           const answer = accounts.webJSON();
           const dir = expand(String(body.dir || ''));
-          const t = dir ? await treeOf(dir) : null;
-          const id = t && accounts.lastAccount(t.top);
-          if (id) answer.last = id;
+          // The folder's own pick is found by reading up its folders synchronously, on the main process: only once its disk
+          // has answered here (treeOf gives up after 1.5 s), so a sleeping or gone drive doesn't stall the app; else the
+          // pick for anywhere.
+          const ok = answer.multiple && path.isAbsolute(dir) && !/^[\\/]{2}/.test(dir) && (await treeOf(dir)) !== undefined;
+          answer.last = accounts.forNewTerminal(ok ? dir : null).id;
           return answer;
         }
         case 'getSlots': return { slots: await serial(set(body), () => readSlots(set(body))) };
@@ -375,8 +378,6 @@ function createOverlay({ dataDir, claudeDir, live, accounts }) {
     },
     expand,
     locate,
-    /** The top folder of the repo a folder is in (or null), for the account last used there. */
-    top: async (dir) => ((await treeOf(dir)) || {}).top || null,
   };
 }
 

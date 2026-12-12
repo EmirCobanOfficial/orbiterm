@@ -13,8 +13,7 @@ window.API = (() => {
     // told: the picker's bottom bar already said who works in that folder (no note in the new chat later).
     newTerminal: (dir, name, told, account) => native('newTerminal', { dir, name, told: !!told, account: account || undefined }),
     // The Claude accounts (two or more show the picker's account chip) and `last`, the one the chip starts on: the account
-    // last picked in `dir`'s repo or folder, else the one picked last anywhere (Windows, until its port: the one last used
-    // in `dir`'s repo).
+    // last picked in `dir`'s repo or folder, else the one picked last anywhere (the Mac and Windows apps alike).
     claudeAccounts: (dir) => native('claudeAccounts', { dir }),
     done: () => native('done'),
     // New worktree (Mac only: the Windows app answers null to these, and the pages then don't offer it). gitInfo reads files:
