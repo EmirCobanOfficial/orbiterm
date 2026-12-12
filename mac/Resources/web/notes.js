@@ -5472,6 +5472,9 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
   }
   function paintShare() {
     const n = cur;
+    // The lock shows for any open note, shared or not, with or without an account; only where the app keeps the notes
+    // (STORE): the page's own storage (no app behind it) isn't encrypted, so it would say something untrue there.
+    paintTrust(n, !!STORE && !!n && (WINDOW || !out.has(n.id)));
     // A note out in its window is shared from there (the window holds its document and its line).
     const on = SHARE_UI && canShare && !!n && (WINDOW || !out.has(n.id));
     const sh = on && n.shared;
@@ -5496,6 +5499,201 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
     paintAi();
     paintAiBar();
   }
+  // ---------- the lock beside Share: where this note's copies are (ORBTM-32) ----------
+  // A small orange padlock before the capsule (a cloud on it once the note is shared); its word "Encrypted" shows for 4 s when
+  // the answer changes for a note (first seen, just shared, sharing stopped), then folds back. Pointing at it (or focusing it)
+  // opens a map of the copies: a private note is only on this computer, a shared one is also on Orbiterm's server.
+  const TS = (inner, vb = '0 0 16 16', cls = 'nt-i') =>
+    `<svg class="${cls}" viewBox="${vb}" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+  const TI = {
+    lock: TS('<path d="M5.3 7.1V5.25a2.7 2.7 0 0 1 5.4 0V7.1"/><rect x="3.1" y="7.1" width="9.8" height="7" rx="1.9"/><circle cx="8" cy="10" r="1.05" fill="currentColor" stroke="none"/><path d="M8 10.6v1.35"/>', '0 0 16 16', 'nt-i nt-lock'),
+    lockShared: TS('<path d="M5.3 7.1V5.25a2.7 2.7 0 0 1 5.4 0V7.1"/><path d="M12.9 9.7V9a1.9 1.9 0 0 0-1.9-1.9H5A1.9 1.9 0 0 0 3.1 9v3.2A1.9 1.9 0 0 0 5 14.1h4.6"/><circle cx="8" cy="10" r="1.05" fill="currentColor" stroke="none"/><path d="M8 10.6v1.35"/><g fill="currentColor" stroke="none"><circle cx="13.2" cy="13.6" r="1.7"/><circle cx="15.3" cy="12.7" r="2.05"/><circle cx="17.2" cy="13.75" r="1.55"/><rect x="13.2" y="13.3" width="4" height="2"/></g>', '0 0 19.5 16', 'nt-i nt-lock nt-wide'),
+    laptopLock: TS('<rect x="2.4" y="2.5" width="11.2" height="8.2" rx="1.4"/><path d="M.9 13h14.2"/><path d="M6.85 6.1v-.7a1.15 1.15 0 0 1 2.3 0v.7" stroke-width="1"/><rect x="6.1" y="6.1" width="3.8" height="2.7" rx=".7" fill="currentColor" stroke="none"/>'),
+    cloudLock: TS('<path d="M4.4 13h7.3a3.05 3.05 0 0 0 .55-6.05A4.3 4.3 0 0 0 3.9 7.4 2.85 2.85 0 0 0 4.4 13z"/><path d="M6.85 8.6v-.7a1.15 1.15 0 0 1 2.3 0v.7" stroke-width="1"/><rect x="6.1" y="8.6" width="3.8" height="2.7" rx=".7" fill="currentColor" stroke="none"/>'),
+    cloud: TS('<path d="M4.4 13h7.3a3.05 3.05 0 0 0 .55-6.05A4.3 4.3 0 0 0 3.9 7.4 2.85 2.85 0 0 0 4.4 13z"/>'),
+    people: TS('<circle cx="6" cy="5.4" r="2.2"/><path d="M1.9 13c.4-2.3 2-3.5 4.1-3.5s3.7 1.2 4.1 3.5"/><path d="M10.6 3.5a2.1 2.1 0 0 1 0 3.9M12.2 9.8c1.1.4 1.8 1.4 2 3.1"/>'),
+    swap: TS('<path d="M2.6 5.6h10.3M10.4 3.1l2.5 2.5-2.5 2.5"/><path d="M13.4 10.4H3.1M5.6 7.9l-2.5 2.5 2.5 2.5"/>'),
+    key: TS('<circle cx="5.2" cy="10.8" r="2.7"/><path d="M7.2 8.8l6-6M11 5l1.8 1.8M9.3 6.7l1.3 1.3"/>'),
+    eye: TS('<path d="M1.4 8s2.4-4.3 6.6-4.3S14.6 8 14.6 8 12.2 12.3 8 12.3 1.4 8 1.4 8z"/><circle cx="8" cy="8" r="2"/>'),
+    bin: TS('<path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4.1 4.4l.6 8.2a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9l.6-8.2M6.7 7v3.7M9.3 7v3.7"/>'),
+    noSend: TS('<path d="M2.2 8h3.2M7.4 8h1.2M10.6 8h3.2"/><path d="M6.2 5.6l3.6 4.8M9.8 5.6l-3.6 4.8" stroke-width="1.1"/>'),
+  };
+  const trustMark = document.createElement('button');
+  trustMark.type = 'button';
+  trustMark.className = 'nt-mark';
+  trustMark.hidden = true;
+  trustMark.setAttribute('aria-describedby', 'nt-pop');
+  trustMark.setAttribute('aria-expanded', 'false');
+  // A click doesn't take the focus (Chromium, on Windows, would): the caret stays in the note.
+  trustMark.addEventListener('mousedown', (e) => e.preventDefault());
+  {
+    const bar = WINDOW ? panel.querySelector('.npw-bar') : panel.querySelector(':scope > header');
+    if (bar && shBtn.parentNode === bar) bar.insertBefore(trustMark, shBtn);
+  }
+  // Which answer each note has been told (note id -> 'local' | 'shared'): the word shows again only when it changes.
+  const SAID_KEY = 'notes.trustSaid';
+  const saidLoad = () => {
+    try {
+      const v = JSON.parse(localStorage.getItem(SAID_KEY) || '{}');
+      return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    } catch {
+      return {};
+    }
+  };
+  let markFor = ''; // the note and answer the mark was last painted for
+  let sayTimer = 0;
+  function trustSay(id, kind) {
+    clearTimeout(sayTimer);
+    trustMark.classList.remove('say');
+    // Not for the empty note drawn while the app's notes load (it would be counted, a new one each launch), nor while the
+    // lock isn't on screen (a hidden panel): the word is kept for when someone can see it.
+    if (!ready || !trustMark.getClientRects().length) return;
+    const said = saidLoad();
+    if (said[id] === kind) return;
+    delete said[id];
+    said[id] = kind;
+    for (const k of Object.keys(said).slice(0, Math.max(0, Object.keys(said).length - 500))) delete said[k];
+    try {
+      localStorage.setItem(SAID_KEY, JSON.stringify(said));
+    } catch {}
+    trustMark.classList.add('say');
+    sayTimer = setTimeout(() => trustMark.classList.remove('say'), 4000);
+  }
+  function paintTrust(n, show) {
+    trustMark.hidden = !show;
+    if (!show) {
+      closeTrust();
+      clearTimeout(sayTimer);
+      trustMark.classList.remove('say');
+      markFor = '';
+      return;
+    }
+    const kind = n.shared ? 'shared' : 'local';
+    const key = `${n.id}|${kind}`;
+    if (key === markFor) return;
+    markFor = key;
+    closeTrust();
+    trustMark.innerHTML = `${kind === 'shared' ? TI.lockShared : TI.lock}<span class="w">${esc(tr('notes.trust.word'))}</span>`;
+    trustMark.setAttribute('aria-label', tr('notes.trust.aria', { word: tr('notes.trust.word'), where: mach(`notes.trust.${kind}.where`) }));
+    trustSay(n.id, kind);
+  }
+  // The popover: a child of <body> so no panel or window edge cuts it.
+  let trustPop = null;
+  let trustPinned = false;
+  let trustTimer = 0;
+  let trustClosedAt = 0;
+  const trustRows = (list) => `<ul class="nt-rows">${list.map(([i, t]) => `<li>${TI[i]}<span>${esc(t)}</span></li>`).join('')}</ul>`;
+  const trustNode = (icon, name, sub, off) => `<div class="nt-node${off ? ' off' : ''}">${TI[icon]}<b>${esc(name)}</b><small>${esc(sub)}</small></div>`;
+  function trustHtml() {
+    const shared = !!(cur && cur.shared);
+    const word = esc(tr('notes.trust.word'));
+    const enc = tr('notes.trust.enc');
+    const server = tr('notes.trust.server');
+    const here = mach('notes.trust.local.here');
+    if (!shared) {
+      return (
+        `<h4>${TI.lock}<b>${word}</b><span>${esc(mach('notes.trust.local.where'))}</span></h4>` +
+        `<div class="nt-map">${trustNode('laptopLock', here, enc)}<div class="nt-gap">${TI.noSend}<span>${esc(tr('notes.trust.local.noSend'))}</span></div>${trustNode('cloud', server, tr('notes.trust.local.noCopy'), true)}</div>` +
+        trustRows([['key', mach('notes.trust.local.key')], ['eye', tr('notes.trust.local.ai')]])
+      );
+    }
+    const mineId = myId();
+    const others = cur.shared.members.filter((m) => !m.invited && m.id !== mineId).length;
+    // No friend has joined yet (shared, invites pending): their tile holds nothing, drawn like the server's on a private note.
+    const friends = others
+      ? `<i class="nt-link"></i>${trustNode('people', tr('notes.trust.shared.friends', { count: others }), enc)}`
+      : `<i class="nt-link off"></i>${trustNode('people', tr('notes.trust.shared.friendsNone'), tr('notes.trust.shared.noOneYet'), true)}`;
+    return (
+      `<h4>${TI.lockShared}<b>${word}</b><span>${esc(mach('notes.trust.shared.where'))}</span></h4>` +
+      `<div class="nt-map">${trustNode('laptopLock', here, enc)}<i class="nt-link"></i>${trustNode('cloudLock', server, enc)}${friends}</div>` +
+      trustRows([['swap', tr('notes.trust.shared.https')], ['people', tr('notes.trust.shared.invited')], ['bin', tr('notes.trust.shared.delete')]]) +
+      `<p class="nt-note">${esc(tr('notes.trust.shared.note'))}</p>`
+    );
+  }
+  function openTrust(instant) {
+    clearTimeout(trustTimer);
+    if (trustPop || trustMark.hidden || !cur) return;
+    const p = document.createElement('div');
+    p.id = 'nt-pop';
+    p.className = 'nt-pop';
+    p.setAttribute('role', 'tooltip');
+    p.dataset.closed = '';
+    if (instant) p.dataset.instant = '';
+    // Its text in a box of its own, so a short window can scroll it while the arrow (outside the box) stays.
+    p.innerHTML = `<div class="nt-scroll">${trustHtml()}</div>`;
+    document.body.appendChild(p);
+    trustPop = p;
+    // Under the lock, pointing at it; above it when there is no room below; never past the window's edges.
+    const t = trustMark.getBoundingClientRect();
+    const w = p.offsetWidth;
+    let h = p.offsetHeight;
+    const gap = 9;
+    const x = Math.max(8, Math.min(t.right - w + 26, innerWidth - 8 - w));
+    const roomBelow = innerHeight - 8 - (t.bottom + gap);
+    const roomAbove = t.top - gap - 8;
+    const below = h <= roomBelow || roomBelow >= roomAbove;
+    // A small note window (160 px tall at least) can't hold it on either side: its text scrolls instead of being cut off.
+    const room = below ? roomBelow : roomAbove;
+    if (h > room) {
+      const inner = p.firstElementChild;
+      inner.style.maxHeight = `${Math.max(48, inner.offsetHeight - (h - room))}px`;
+      h = p.offsetHeight;
+    }
+    const ax = Math.max(14, Math.min(t.left + t.width / 2 - x, w - 14));
+    p.style.left = `${Math.round(x)}px`;
+    p.style.top = `${Math.round(below ? t.bottom + gap : t.top - gap - h)}px`;
+    p.dataset.side = below ? 'below' : 'above';
+    p.style.setProperty('--ax', `${Math.round(ax)}px`);
+    p.style.setProperty('--ox', `${Math.round(ax)}px`);
+    p.style.setProperty('--oy', below ? `${-gap}px` : `${h + gap}px`);
+    trustMark.classList.add('on');
+    trustMark.setAttribute('aria-expanded', 'true');
+    requestAnimationFrame(() => p.removeAttribute('data-closed'));
+    p.addEventListener('mouseenter', () => clearTimeout(trustTimer));
+    // The same grace as leaving the lock: the pointer can cross back to the lock without it closing and opening again.
+    p.addEventListener('mouseleave', () => !trustPinned && trustLater(closeTrust, 150));
+  }
+  function closeTrust() {
+    clearTimeout(trustTimer);
+    trustPinned = false;
+    trustMark.classList.remove('on');
+    trustMark.setAttribute('aria-expanded', 'false');
+    if (!trustPop) return;
+    const p = trustPop;
+    trustPop = null;
+    trustClosedAt = Date.now();
+    // Fading out, it gives up its id: one opened meanwhile is the one the lock's description points at.
+    p.removeAttribute('id');
+    p.dataset.closed = '';
+    setTimeout(() => p.remove(), 130);
+  }
+  const trustLater = (fn, ms) => {
+    clearTimeout(trustTimer);
+    trustTimer = setTimeout(fn, ms);
+  };
+  // Hover opens it after a moment (at once if one just closed), a little grace lets the pointer cross to it; focus opens it at
+  // once; a click keeps it open; Escape closes it (WCAG 1.4.13: dismissible, hoverable, persistent).
+  // Back on the lock while it's open: the close the pointer leaving had set waits no more.
+  trustMark.addEventListener('mouseenter', () => (trustPop ? clearTimeout(trustTimer) : trustLater(() => openTrust(false), Date.now() - trustClosedAt < 300 ? 0 : 350)));
+  trustMark.addEventListener('mouseleave', () => (trustPop ? !trustPinned && trustLater(closeTrust, 150) : clearTimeout(trustTimer)));
+  trustMark.addEventListener('focus', () => trustMark.matches(':focus-visible') && openTrust(true));
+  trustMark.addEventListener('blur', () => !trustPinned && !trustMark.matches(':hover') && !(trustPop && trustPop.matches(':hover')) && closeTrust());
+  // A click keeps it open; a second click (or Enter / Space again) closes it.
+  trustMark.addEventListener('click', () => {
+    if (trustPinned) return closeTrust();
+    openTrust(true);
+    trustPinned = !!trustPop;
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !trustPop) return;
+    e.stopPropagation();
+    closeTrust();
+  }, true);
+  document.addEventListener('mousedown', (e) => trustPop && trustPinned && !trustPop.contains(e.target) && !trustMark.contains(e.target) && closeTrust());
+  addEventListener('scroll', (e) => trustPop && !trustPop.contains(e.target) && closeTrust(), true);
+  addEventListener('resize', () => closeTrust());
+  addEventListener('blur', () => closeTrust());
+
   let chipTimer = 0;
   shBtn.addEventListener('click', () => (sheetEl ? closeSheet() : openSheet()));
   setInterval(() => sync && paintShare(), 10000);
@@ -6999,6 +7197,8 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
       bind(cur);
       render(null);
     }
+    // The panel's note may be out now: its lock and capsule go with it (windowNote does the same).
+    paintShare();
     paintAway();
     popState();
     stamp();
