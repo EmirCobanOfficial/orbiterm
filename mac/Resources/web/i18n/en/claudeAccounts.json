@@ -58,7 +58,7 @@
   "otherAccount": "The other account",
   "err.needName": "Give the account a name.",
   "err.chatRunning": "A chat is running with this account. End it first.",
-  "err.default": "The default account can't be removed.",
+  "err.default": "Claude Code’s own account can’t be removed.",
   "err.folder": "Unexpected folder.",
   "limit.outUntil.week": "{label} is out of its weekly limit until {when}.",
   "limit.outUntil.5h": "{label} is out of its 5-hour limit until {when}.",

@@ -371,16 +371,18 @@ final class OverlayController: NSObject, WKScriptMessageHandlerWithReply, WKNavi
             hide()
             let account = body["account"] as? String
             if !dir.isEmpty {
-                // The account used in this repo is the next one's default (only with two or more accounts).
-                if let account, let top = Worktrees.info(of: dir)?.top { ClaudeAccounts.remember(account, inRepo: top) }
+                // The chip starts on the account this folder would get anyway: leaving it is no pick. Another one chosen
+                // there is, for this repo or folder and for new terminals anywhere without a pick of their own.
+                if let account, account != ClaudeAccounts.forNewTerminal(in: dir).id { ClaudeAccounts.picked(account, in: dir) }
                 manager?.newTerminal(in: dir, nudgeTold: body["told"] as? Bool == true, account: account)
             }
             replyHandler(true, nil)
-        // The Claude accounts for the picker's chip (only shown with two or more), and the one last used in a folder's repo.
+        // The Claude accounts for the picker's chip (only shown with two or more), and `last`, the one the chip starts on:
+        // the account last picked in `dir`'s repo or folder, else the one picked last anywhere.
         case "claudeAccounts":
             var answer = ClaudeAccounts.webJSON()
             let dir = FolderLister.expand(body["dir"] as? String ?? "")
-            if let top = Worktrees.info(of: dir)?.top, let id = ClaudeAccounts.lastAccount(inRepo: top) { answer["last"] = id }
+            answer["last"] = ClaudeAccounts.forNewTerminal(in: dir.isEmpty ? nil : dir).id
             replyHandler(answer, nil)
         // The new-worktree sheet. Reads of files only (the picker asks as the selection moves)...
         case "gitInfo":
@@ -419,14 +421,16 @@ final class OverlayController: NSObject, WKScriptMessageHandlerWithReply, WKNavi
         case "worktreeOpen":
             let path = body["path"] as? String ?? ""
             let ai = body["ai"] as? String ?? "claude"
-            // The sheet's account choice (shown with two or more accounts, for Claude), the repo's next default too.
+            // The sheet's account choice (shown with two or more accounts, for Claude). It starts on the picker's chip or
+            // on what the repo would get anyway: leaving it is no pick, another one is (as in the picker). A chat moved
+            // into its worktree keeps its own account, which is no pick either (finishMove tells the two apart).
             let account = body["account"] as? String
             hide()
-            if !path.isEmpty, let account, let top = Worktrees.info(of: path)?.top { ClaudeAccounts.remember(account, inRepo: top) }
             if path.isEmpty {
             } else if let replacing = body["replacing"] as? String, let sid = body["sid"] as? String {
                 manager?.finishMove(replacing: replacing, sid: sid, path: path, ai: ai, account: account)
             } else {
+                if let account, account != ClaudeAccounts.forNewTerminal(in: path).id { ClaudeAccounts.picked(account, in: path) }
                 manager?.newChat(in: path, ai: ai, account: account)
             }
             replyHandler(true, nil)

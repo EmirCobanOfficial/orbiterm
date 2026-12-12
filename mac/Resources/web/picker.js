@@ -262,7 +262,9 @@
   }
 
   // The Claude account a new terminal's `claude` uses: a chip in the bottom bar, only with two or more accounts. It starts on the
-  // account last used in the folder's repo (else the default one); a pick of the user's stays while the picker is open.
+  // account the app answers as `last` (else the default one); a pick of the user's stays while the picker is open. `last` on
+  // the Mac: the account last picked in the folder's repo (or the folder), else the one picked last anywhere, so the chip is
+  // right without a click. (Windows, until its port: the account last used in the folder's repo.)
   const AH = (a) => esc(a.hue);
   async function acctFoot(path) {
     const box = root.querySelector('.pk-acct');

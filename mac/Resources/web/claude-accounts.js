@@ -26,6 +26,11 @@
   const cls = (l) => (typeof limitClass === 'function' ? limitClass(l) : 'na');
   const when = (at, full) => (typeof resetAt === 'function' ? resetAt(at, full) : '');
   const hhmm = (ms) => I18N.fmtDate(new Date(ms), { hour: '2-digit', minute: '2-digit' });
+  // The "default" tag sits on the account new terminals open with. The Mac app says which one that is (`forNew`: the
+  // account picked last; a project with a pick of its own still opens with that one); an app that doesn't say it yet
+  // keeps the tag on Claude Code's own account, as before.
+  const remembers = () => !!(ACC && ACC.accounts && ACC.accounts.some((a) => a.forNew));
+  const tagged = (a) => (remembers() ? !!a.forNew : !!a.isDefault);
 
   async function load() {
     try {
@@ -109,7 +114,7 @@
     for (const { accs, pool } of blocks) {
       accs.forEach((a, i) => {
         const sub = [a.email, a.plan && t('accounts.plan', { plan: a.plan }), a.orgName].filter(Boolean).join(' · ');
-        html += `<div class="lp-acct"><div class="lp-top"><i class="ac" style="--ah:${E(a.hue)}">${E(a.initial)}</i><b>${E(a.label)}</b>${multi && a.isDefault ? `<em class="st-tag">${E(t('accounts.default'))}</em>` : ''}</div>${sub ? `<div class="lp-sub">${E(sub)}</div>` : ''}`;
+        html += `<div class="lp-acct"><div class="lp-top"><i class="ac" style="--ah:${E(a.hue)}">${E(a.initial)}</i><b>${E(a.label)}</b>${multi && tagged(a) ? `<em class="st-tag">${E(t('accounts.default'))}</em>` : ''}</div>${sub ? `<div class="lp-sub">${E(sub)}</div>` : ''}`;
         if (i === accs.length - 1) {
           const five = pool && windowRow(E(t('accounts.w.5h')), pool.fiveHour, t('accounts.w.5h.aria')), week = pool && windowRow(E(t('accounts.w.week')), pool.week, t('accounts.w.week.aria'));
           html += five || week ? five + week : `<div class="lp-sub">${E(t('accounts.noLimits'))}</div>`;
@@ -231,7 +236,7 @@
       }
       const sub = [a.email, a.plan, a.orgName].filter(Boolean).join(' · ') || (a.isDefault ? t('accounts.own') : t('accounts.notSignedIn'));
       // `note`: something the user should know about this account (Windows: its settings are a copy, no Developer Mode).
-      body += `<div class="hk-row st-row ac-row" data-id="${E(a.id)}"><i class="ac lg" style="--ah:${E(a.hue)}">${E(a.initial)}</i><span class="st-l"><b>${E(a.label)}${a.isDefault && multi ? `<em class="st-tag">${E(t('accounts.default'))}</em>` : ''}</b><small>${E(sub)}</small>${a.note ? `<small class="ac-note">${E(a.note)}</small>` : ''}</span>` +
+      body += `<div class="hk-row st-row ac-row" data-id="${E(a.id)}"><i class="ac lg" style="--ah:${E(a.hue)}">${E(a.initial)}</i><span class="st-l"><b>${E(a.label)}${tagged(a) && multi ? `<em class="st-tag">${E(t('accounts.default'))}</em>` : ''}</b><small>${E(sub)}</small>${a.note ? `<small class="ac-note">${E(a.note)}</small>` : ''}</span>` +
         (a.signedIn ? `<span class="ac-lim">${lim(poolOf(a))}</span>` : `<button type="button" class="st-btn ac-again" data-id="${E(a.id)}">${E(t('accounts.signIn'))}</button>`) +
         `<button type="button" class="st-btn ac-more" data-id="${E(a.id)}" aria-label="${E(t('accounts.more.aria', { name: a.label }))}" aria-haspopup="menu">•••</button></div>`;
     }
@@ -245,7 +250,7 @@
       body += `<button type="button" class="hk-row st-row ac-add ac-open"><span class="st-l"><b>+ ${E(t(multi ? 'accounts.add.btn.many' : 'accounts.add.btn.one'))}</b><small>${E(t('accounts.add.btn.sub'))}</small></span></button>`;
     }
     return `<section class="st-group st-accts"><h3 class="st-h">${E(t('accounts.group.title'))}</h3><div class="st-box">${body}</div>` +
-      `<p class="st-note">${E(t('accounts.group.note'))}</p></section>`;
+      `<p class="st-note">${E(t(remembers() ? 'accounts.group.note.last' : 'accounts.group.note'))}</p></section>`;
   }
 
   function bind(el) {

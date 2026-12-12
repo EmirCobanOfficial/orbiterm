@@ -343,7 +343,9 @@
       note(t(info.error === 'gone' ? 'worktree.folderGone' : 'worktree.notRepo'));
       return false;
     }
-    // Two or more Claude accounts: the "Open with" row gets an account choice (shown while Claude is picked).
+    // Two or more Claude accounts: the "Open with" row gets an account choice (shown while Claude is picked). It starts on
+    // the account it was opened with (the picker's chip, a moved chat's own), else on `last` (the repo's own pick, else
+    // the one picked last anywhere).
     let accts = null;
     try {
       accts = API.claudeAccounts ? await API.claudeAccounts(dir) : null;

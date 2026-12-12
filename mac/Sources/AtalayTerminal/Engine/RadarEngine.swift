@@ -109,7 +109,11 @@ final class RadarEngine {
     /// Everything after it runs at utility priority, which macOS keeps on the efficiency cores.
     func start() {
         Limits.installScript()
-        queue.async { ClaudeAccounts.syncMcp() }
+        queue.async {
+            ClaudeAccounts.syncMcp()
+            // The account new terminals start with: still signed in? (Otherwise they start with the default one.)
+            ClaudeAccounts.checkPicked()
+        }
         CodexHooks.install()
         CursorHooks.install()
         let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated], reason: "Indexing Claude Code transcripts")

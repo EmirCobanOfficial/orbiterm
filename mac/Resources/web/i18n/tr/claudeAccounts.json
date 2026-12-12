@@ -58,7 +58,7 @@
   "otherAccount": "Diğer hesap",
   "err.needName": "Hesaba bir ad ver.",
   "err.chatRunning": "Bu hesapla bir sohbet çalışıyor. Önce onu sonlandır.",
-  "err.default": "Varsayılan hesap kaldırılamaz.",
+  "err.default": "Claude Code'un kendi hesabı kaldırılamaz.",
   "err.folder": "Beklenmeyen klasör.",
   "limit.outUntil.week": "{label} haftalık limiti {when} olana kadar dolu.",
   "limit.outUntil.5h": "{label} 5 saatlik limiti {when} olana kadar dolu.",
