@@ -354,6 +354,180 @@ func summarize(_ name: String, _ input: Any?) -> (label: String, file: String?, 
     return ("", nil, nil)
 }
 
+// MARK: - files a shell command changes
+
+/// The files a shell command writes, deletes or moves, as absolute paths (a deleted one needs no longer exist): `rm`,
+/// `unlink`, `git rm`, `mv` (both sides), `cp` (its target), `touch`, `tee` and `>` / `>>` / `&>` redirects. A `cd` earlier in
+/// the command (only until its subshell ends) and `git -C` change the folder relative paths mean. What a command merely
+/// reads, or a script writes on its own, isn't here: the repo of a file only shows up when the AI itself made the change.
+/// Nothing in a scratch folder (/tmp: an AI's throwaway files) or a device (/dev/null).
+func commandFiles(_ command: String, base: String) -> [String] {
+    var cwd = base, out: [String] = [], outer: [String] = []
+    func resolve(_ raw: String, _ dir: String) -> String? {
+        var p = raw.replacingOccurrences(of: "${HOME}", with: HOME).replacingOccurrences(of: "$HOME", with: HOME)
+        guard !p.isEmpty, !p.hasPrefix(shellMark), !p.contains("$"), !p.contains("`") else { return nil }
+        if p == "~" || p.hasPrefix("~/") { p = HOME + p.dropFirst() }
+        else if p.hasPrefix("~") { return nil } // another user's home (~bob)
+        else if !p.hasPrefix("/") { guard !dir.isEmpty else { return nil }; p = dir + "/" + p }
+        return URL(fileURLWithPath: p).standardizedFileURL.path
+    }
+    func add(_ raw: String, _ dir: String) {
+        guard let p = resolve(raw, dir), p != "/", !scratchFolders.contains(where: { p == $0 || p.hasPrefix($0 + "/") }) else { return }
+        out.append(p)
+    }
+    for segment in shellSegments(String(command.prefix(6000))) {
+        // A subshell's `cd` ends with it: `(cd sub && make); rm x` removes x where the command began.
+        if segment == [subshellOpen] { outer.append(cwd); continue }
+        if segment == [subshellClose] { if let back = outer.popLast() { cwd = back }; continue }
+        // Redirects: `> f`, `>> f`, `2> f`, `&> f` write f; `2>&1` and `>&2` go to a stream, and `< f` only reads f.
+        var words: [String] = []
+        var i = 0
+        while i < segment.count {
+            let w = segment[i]
+            i += 1
+            guard w.hasPrefix(shellMark) else { words.append(w); continue }
+            let target = i < segment.count ? segment[i] : ""
+            i += 1
+            if w != readFrom, !w.hasSuffix("&") { add(target, cwd) }
+        }
+        // Environment assignments, the wrappers that run the real command and the shell's own words before it.
+        while let w = words.first, w.hasPrefix("-") || leadWords.contains(w) || isAssignment(w) { words.removeFirst() }
+        guard let first = words.first else { continue }
+        let head = (first as NSString).lastPathComponent, args = Array(words.dropFirst())
+        let files = args.filter { !$0.hasPrefix("-") }
+        switch head {
+        case "cd":
+            // Somewhere it can't tell (`cd "$DIR"`, `cd -`): what comes after is relative to an unknown folder, not the old one.
+            cwd = args.isEmpty ? HOME : files.first.flatMap { resolve($0, cwd) } ?? ""
+        case "pushd", "popd":
+            cwd = head == "pushd" ? files.first.flatMap { resolve($0, cwd) } ?? "" : ""
+        case "rm", "unlink", "rmdir", "trash", "mv", "touch", "tee":
+            for f in files { add(f, cwd) }
+        case "cp":
+            if files.count >= 2 { add(files[files.count - 1], cwd) }
+        case "git":
+            // `git -C dir …` and `git -c k=v …` come before the subcommand.
+            var dir = cwd, k = 0
+            while k < args.count, args[k].hasPrefix("-") {
+                if args[k] == "-C", k + 1 < args.count { dir = resolve(args[k + 1], dir) ?? ""; k += 2 }
+                else if args[k] == "-c" { k += 2 }
+                else { k += 1 }
+            }
+            guard k < args.count, ["rm", "mv"].contains(args[k]) else { continue }
+            for f in args[(k + 1)...] where !f.hasPrefix("-") { add(f, dir) }
+        default:
+            break
+        }
+        if out.count > 40 { break }
+    }
+    return Array(out.prefix(40))
+}
+
+/// Folders whose files are no project's: devices and scratch space.
+private let scratchFolders = ["/dev", "/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders"]
+/// Words before a command that aren't it: wrappers that run it, and the shell's own (`if`, `then`, `do`, `{`, `!`…).
+private let leadWords: Set<String> = ["sudo", "command", "builtin", "exec", "env", "time", "nohup", "nice", "xargs",
+                                      "if", "elif", "then", "else", "while", "until", "do", "!", "{"]
+
+/// `NAME=value` before a command.
+private func isAssignment(_ w: String) -> Bool {
+    guard let eq = w.firstIndex(of: "="), eq != w.startIndex else { return false }
+    return w[..<eq].allSatisfy { $0 == "_" || $0.isLetter || $0.isNumber }
+}
+
+/// The words shellSegments gives for what the shell itself does (a quoted word never starts with the mark): a subshell
+/// opening or closing (a segment of its own), a redirect's operator (`\u{1}>`, `\u{1}2>&`…) and `<` (the word after
+/// either is its file).
+private let shellMark = "\u{1}"
+private let subshellOpen = shellMark + "(", subshellClose = shellMark + ")", readFrom = shellMark + "<"
+
+/// A command line as words, one list per simple command (split at `;`, `&&`, `||`, `|`, `&` and line ends), quotes,
+/// backslashes and comments honoured. A heredoc's body is skipped: it's text, not commands.
+private func shellSegments(_ s: String) -> [[String]] {
+    var segments: [[String]] = [], words: [String] = [], word = "", quote: Character?, inWord = false
+    var heredocs: [(end: String, tabs: Bool)] = []
+    func endWord() { if inWord { words.append(word); word = ""; inWord = false } }
+    func endSegment() { endWord(); if !words.isEmpty { segments.append(words); words = [] } }
+    let c = Array(s)
+    var i = 0
+    while i < c.count {
+        let ch = c[i]
+        i += 1
+        if let q = quote {
+            if ch == q { quote = nil } else if ch == "\\", q == "\"", i < c.count { word.append(c[i]); i += 1 } else { word.append(ch) }
+            continue
+        }
+        switch ch {
+        case "\\":
+            // A backslash at a line's end continues the line; before anything else, that character as it is.
+            if i < c.count { if c[i] != "\n" { word.append(c[i]); inWord = true }; i += 1 }
+        case "'", "\"": quote = ch; inWord = true
+        case " ", "\t": endWord()
+        case "#" where !inWord:
+            while i < c.count, c[i] != "\n" { i += 1 }
+        case "(" where word.hasSuffix("$"):
+            // `$(…)` is part of its word (one that can't be told, so no file): `rm $(ls *.tmp) x` still removes x.
+            var depth = 1
+            word.append(ch)
+            while i < c.count, depth > 0 {
+                if c[i] == "(" { depth += 1 } else if c[i] == ")" { depth -= 1 }
+                word.append(c[i])
+                i += 1
+            }
+        case "(", ")":
+            endSegment()
+            segments.append([ch == "(" ? subshellOpen : subshellClose])
+        case ";", "|": endSegment()
+        case "\n":
+            endSegment()
+            // The heredocs named on the line just ended: their bodies, up to each one's end word.
+            for h in heredocs {
+                while i < c.count {
+                    var j = i
+                    while j < c.count, c[j] != "\n" { j += 1 }
+                    let line = String(c[i..<j])
+                    i = min(j + 1, c.count)
+                    if (h.tabs ? String(line.drop { $0 == "\t" }) : line) == h.end { break }
+                }
+            }
+            heredocs.removeAll()
+        case "&":
+            // `&>file` sends both streams to the file; `&&` and a lone `&` end the command.
+            if i < c.count, c[i] == ">" { endWord(); word = "&"; inWord = true } else { endSegment() }
+        case ">":
+            // An operator of its own, with its stream (`2>`, `&>`) and what follows it (`>>`, `>|`, `>&`).
+            var op = inWord && (word == "&" || (word.count == 1 && word.first?.isNumber == true)) ? word : ""
+            if op.isEmpty { endWord() } else { word = ""; inWord = false }
+            op.append(">")
+            while i < c.count, c[i] == ">" || c[i] == "|" || c[i] == "&", op.count < 4 { op.append(c[i]); i += 1 }
+            words.append(shellMark + op)
+        case "<":
+            endWord()
+            if i + 1 < c.count, c[i] == "<", c[i + 1] == "<" {
+                i += 2
+                words.append(readFrom)
+            } else if i < c.count, c[i] == "<" {
+                // A heredoc: its end word (quotes and `-` aside); the rest of the line goes on as commands.
+                i += 1
+                let tabs = i < c.count && c[i] == "-"
+                if tabs { i += 1 }
+                while i < c.count, c[i] == " " || c[i] == "\t" { i += 1 }
+                var end = ""
+                while i < c.count, !" \t\n;|&<>()".contains(c[i]) {
+                    if c[i] != "'", c[i] != "\"", c[i] != "\\" { end.append(c[i]) }
+                    i += 1
+                }
+                if !end.isEmpty { heredocs.append((end, tabs)) }
+            } else {
+                words.append(readFrom)
+            }
+        default: word.append(ch); inWord = true
+        }
+    }
+    endSegment()
+    return segments
+}
+
 // MARK: - time
 
 /// Parses "2026-10-24T19:41:07.123Z" into epoch milliseconds without a DateFormatter.

@@ -709,7 +709,7 @@ final class RadarEngine {
         }
         for b in content {
             switch b["type"] as? String {
-            case "tool_use": onToolUse(b, S, A, ts, today)
+            case "tool_use": onToolUse(b, S, A, ts, today, cwd: rec["cwd"] as? String ?? S.cwd)
             case "text":
                 if let t = b["text"] as? String, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     emit(ev("say", ts, S, A, ["l": clip(redact(t), 160)]), today)
@@ -720,7 +720,7 @@ final class RadarEngine {
         }
     }
 
-    private func onToolUse(_ b: [String: Any], _ S: Session, _ A: SubAgent?, _ ts: Double, _ today: Bool) {
+    private func onToolUse(_ b: [String: Any], _ S: Session, _ A: SubAgent?, _ ts: Double, _ today: Bool, cwd: String) {
         let actor: Track = A ?? S
         let name = b["name"] as? String ?? "?"
         let id = b["id"] as? String ?? UUID().uuidString
@@ -779,10 +779,23 @@ final class RadarEngine {
             }
         }
         if let file = sm.file { touchFile(file, name, sid: S.id, aid: A?.id, ts) }
+        // The record's own folder, not the session's first: the shell may have moved on (cd).
+        if name == "Bash", let command = (b["input"] as? [String: Any])?["command"] as? String { touchShell(S.id, commandFiles(command, base: cwd)) }
         if name == "Agent" || name == "Task", let input = b["input"] as? [String: Any] {
             agentHints[id] = (clip(input["description"] as? String, 70), input["subagent_type"] as? String ?? "")
         }
         emit(ev("tool", ts, S, A, ["id": id, "n": name, "c": c, "l": sm.label]), today)
+    }
+
+    /// Files a shell command wrote, deleted or moved: their repos are listed in Source Control (Git.repos) when they have changes.
+    private func touchShell(_ sid: String, _ files: [String]) {
+        for f in files {
+            if G.shellFiles[f] == nil {
+                if G.shellFiles.count >= 3000 { break }
+                G.shellFiles[f] = []
+            }
+            if !G.shellFiles[f]!.contains(sid) { G.shellFiles[f]!.append(sid) }
+        }
     }
 
     private func touchFile(_ fp: String, _ name: String, sid: String, aid: String?, _ ts: Double) {
@@ -1480,8 +1493,9 @@ final class RadarEngine {
         (otherSeen.insert(key).inserted, O.counted.insert(key).inserted)
     }
 
-    /// A tool call (`p` as agyTool and codexCall make it), on `files` if it reads or edits some.
-    private func otherTool(_ O: OtherAI, _ key: String, _ p: Pending, files: [String] = [], aid: String? = nil) {
+    /// A tool call (`p` as agyTool and codexCall make it), on `files` if it reads or edits some, and on the files its
+    /// shell command changes (`shell`: worked out only for a call not seen yet; a subagent's log is read again whole).
+    private func otherTool(_ O: OtherAI, _ key: String, _ p: Pending, files: [String] = [], shell: @autoclosure () -> [String] = [], aid: String? = nil) {
         let ts = p.t, c = p.c
         guard ts >= day0 else { return }
         if O.counted.insert(key).inserted {
@@ -1513,6 +1527,7 @@ final class RadarEngine {
             ringPush(&G.shells, r, 40)
         }
         for f in files { touchFile(f, c == "read" ? "Read" : "Edit", sid: O.id, aid: aid, ts) }
+        touchShell(O.id, shell())
         emit(ev("tool", ts, sid: O.id, aid: aid, ["id": key, "n": p.n, "c": c, "l": p.l]), true)
     }
 
@@ -1638,7 +1653,10 @@ final class RadarEngine {
                 if let window = info?["model_context_window"] as? NSNumber { O.ctxMax = window.doubleValue }
             case ("event_msg", "thread_settings_applied"):
                 if let m = (p["thread_settings"] as? [String: Any])?["model"] as? String { O.model = m }
+            case ("session_meta", _):
+                if let c = p["cwd"] as? String, !c.isEmpty { O.codexCwd = c }
             case ("turn_context", _):
+                if let c = p["cwd"] as? String, !c.isEmpty { O.codexCwd = c }
                 // Older Codex logs give the model with every turn instead.
                 if let m = p["model"] as? String, !m.isEmpty { O.model = m }
             case ("response_item", let kind?) where kind.hasSuffix("_call_output"):
@@ -1654,7 +1672,11 @@ final class RadarEngine {
             case ("response_item", let kind?) where kind.hasSuffix("_call"):
                 let key = "codex:" + (p["call_id"] as? String ?? at), call = Self.codexCall(name: p["name"] as? String ?? kind, p: p, at: ts)
                 O.call = (p["call_id"] as? String ?? "", call)
-                otherTool(O, key, call, files: call.c == "edit" ? Self.codexFiles(p) : [])
+                // Today's Codex runs its tools inside an `exec` script (tools.apply_patch, tools.exec_command): a patch or a
+                // command is looked for in any call, not only in one named for it.
+                let base = O.codexCwd.isEmpty ? O.cwd : O.codexCwd
+                let (patched, shell) = Self.codexChanges(p, base: base)
+                otherTool(O, key, call, files: patched, shell: shell)
             default:
                 break
             }
@@ -2034,7 +2056,14 @@ final class RadarEngine {
                 cursorReadBecameEdit(O, key, from: old.p, to: call, file: file, aid: sub)
             } else {
                 if let file, call.c == "read" { O.cursorFiles[key] = file }
-                otherTool(O, key, call, files: file.map { [$0] } ?? [], aid: sub)
+                // A shell call's command, from the folder the hook names (or the chat's).
+                var shell: [String] = []
+                if call.c == "bash" {
+                    let input = p["tool_input"] as? [String: Any] ?? p
+                    let dir = ["working_directory", "workdir", "cwd"].lazy.compactMap { input[$0] as? String ?? p[$0] as? String }.first { !$0.isEmpty } ?? O.cwd
+                    if let command = input["command"] as? String { shell = commandFiles(command, base: dir) }
+                }
+                otherTool(O, key, call, files: file.map { [$0] } ?? [], shell: shell, aid: sub)
             }
         case "postToolUse", "postToolUseFailure":
             guard let id = p["tool_use_id"] as? String, !Self.cursorInternal(p) else { break }
@@ -2409,7 +2438,8 @@ final class RadarEngine {
                 O.transcriptOpen = !calls.isEmpty || !O.runningBgTasks.isEmpty
                 for (k, call) in calls.enumerated() {
                     let p = Self.agyTool(call, at: ts)
-                    otherTool(O, "agy:\(id):\(idx):\(k)", p, files: Self.agyFile(call, kind: p.c).map { [$0] } ?? [])
+                    otherTool(O, "agy:\(id):\(idx):\(k)", p, files: Self.agyFile(call, kind: p.c).map { [$0] } ?? [],
+                              shell: Self.agyCommand(call, kind: p.c).map { commandFiles($0, base: O.cwd) } ?? [])
                 }
             default:
                 if kind == "SYSTEM_MESSAGE", let text = j["content"] as? String {
@@ -2470,7 +2500,7 @@ final class RadarEngine {
                 stateDirty = true
                 // Its calls and tokens count as the session's, as a Claude subagent's do.
                 for u in log.usage { otherTokens(O, u.key, u.ts, u.i, u.o, u.r) }
-                for c in log.calls { otherTool(O, c.key, c.p, files: c.file.map { [$0] } ?? [], aid: id) }
+                for c in log.calls { otherTool(O, c.key, c.p, files: c.file.map { [$0] } ?? [], shell: c.command.map { commandFiles($0, base: O.cwd) } ?? [], aid: id) }
                 for r in log.results { otherResult(O, r.key, ok: r.ok, r.ts, d: r.d, aid: id) }
             }
             if !running, let plan = log.plan { closeAgyCalls(O, conversation: id, plan: plan, root: root, aid: id) }
@@ -2541,7 +2571,7 @@ final class RadarEngine {
                 log.usage.append(("agy:\(id):\(idx):tok", ts, int(j["input_tokens"]), int(j["output_tokens"]), int(j["cache_read_tokens"])))
                 for (k, call) in calls.enumerated() {
                     let p = agyTool(call, at: ts)
-                    log.calls.append(("agy:\(id):\(idx):\(k)", p, agyFile(call, kind: p.c)))
+                    log.calls.append(("agy:\(id):\(idx):\(k)", p, agyFile(call, kind: p.c), agyCommand(call, kind: p.c)))
                 }
             case let kind? where kind != "USER_INPUT" && kind != "SYSTEM_MESSAGE":
                 // A tool's own step, right after the reply that called it.
@@ -2715,6 +2745,12 @@ final class RadarEngine {
             .compactMap { agyValue(args[$0]) as? String }.first { !$0.isEmpty }
     }
 
+    /// The shell command of an Antigravity call, for the files it writes or deletes (commandFiles).
+    private static func agyCommand(_ call: [String: Any], kind: String) -> String? {
+        guard kind == "bash", call["name"] as? String == "run_command" else { return nil }
+        return agyArg((call["args"] as? [String: Any])?["CommandLine"])
+    }
+
     /// How long an Antigravity tool step took: its result starts "Created At: …\nCompleted At: …".
     private static func agyDuration(_ content: Any?) -> Double? {
         guard let s = content as? String,
@@ -2761,14 +2797,56 @@ final class RadarEngine {
         return Int(head[r][n]) == 0
     }
 
-    /// The files a Codex patch adds, changes or deletes ("*** Update File: …"), for files.heat.
-    private static func codexFiles(_ p: [String: Any]) -> [String] {
-        (p["input"] as? String ?? "").components(separatedBy: .newlines).compactMap { line in
-            guard let head = ["*** Add File: ", "*** Update File: ", "*** Delete File: "].first(where: { line.hasPrefix($0) }) else { return nil }
-            let file = line.dropFirst(head.count).trimmingCharacters(in: .whitespaces)
-            return file.isEmpty ? nil : file
+    /// What a Codex call changes: the files its patches add, change, move or delete ("*** Update File: …", relative ones
+    /// from the turn's folder), for files.heat, and what its shell commands write or delete (commandFiles). A call is a
+    /// JSON object (`{"cmd": …, "workdir": …}`, older `{"command": ["bash", "-lc", …]}`), a bare patch, or a script that
+    /// calls `tools.apply_patch(…)` and `tools.exec_command({cmd: …, workdir: …})`.
+    private static func codexChanges(_ p: [String: Any], base: String) -> (files: [String], shell: [String]) {
+        let text = (p["input"] as? String) ?? (p["arguments"] as? String) ?? ""
+        guard !text.isEmpty else { return ([], []) }
+        func absolute(_ f: String, _ dir: String) -> String {
+            let f = f.trimmingCharacters(in: .whitespaces)
+            let path = f.hasPrefix("~/") ? HOME + f.dropFirst() : f.hasPrefix("/") || dir.isEmpty ? f : dir + "/" + f
+            return URL(fileURLWithPath: path).standardizedFileURL.path
         }
+        var files: [String] = []
+        // In a script the patch is a string: its line ends are `\n` there, and it ends at the closing quote. Only in a
+        // patch: a command that merely searches for "*** Update File: x" changes nothing.
+        if text.contains("*** Begin Patch") {
+            for m in Self.patchLine.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                if let r = Range(m.range(at: 1), in: text) { files.append(absolute(String(text[r]), base)) }
+            }
+        }
+        var shell: [String] = []
+        if let data = text.data(using: .utf8), let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            var command = j["cmd"] as? String ?? ""
+            if let parts = j["command"] as? [String], !parts.isEmpty {
+                // `["bash", "-lc", "…"]` runs a script; anything else is one command and its words (quoted: a patch's
+                // lines are no commands).
+                let flag = parts.count >= 3 ? parts[parts.count - 2] : ""
+                command = flag.hasPrefix("-") && flag.hasSuffix("c") ? parts[parts.count - 1]
+                    : parts.map { "'" + $0.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }.joined(separator: " ")
+            }
+            let dir = (j["workdir"] as? String).map { absolute($0, base) } ?? base
+            if !command.isEmpty { shell += commandFiles(command, base: dir) }
+        } else {
+            for chunk in text.components(separatedBy: "exec_command(").dropFirst() {
+                let range = NSRange(chunk.startIndex..., in: chunk)
+                func string(_ re: NSRegularExpression) -> String? {
+                    guard let m = re.firstMatch(in: chunk, range: range), let r = Range(m.range(at: 1), in: chunk) else { return nil }
+                    let raw = String(chunk[r])
+                    return (try? JSONSerialization.jsonObject(with: Data("\"\(raw)\"".utf8), options: .fragmentsAllowed) as? String) ?? raw
+                }
+                guard let command = string(Self.scriptCmd) else { continue }
+                shell += commandFiles(command, base: string(Self.scriptWorkdir).map { absolute($0, base) } ?? base)
+            }
+        }
+        return (files, shell)
     }
+
+    private static let patchLine = try! NSRegularExpression(pattern: #"\*\*\* (?:(?:Add|Update|Delete) File|Move to): ([^\n\\"]+)"#)
+    private static let scriptCmd = try! NSRegularExpression(pattern: #""?cmd"?\s*:\s*"((?:[^"\\]|\\.)*)""#)
+    private static let scriptWorkdir = try! NSRegularExpression(pattern: #""?workdir"?\s*:\s*"((?:[^"\\]|\\.)*)""#)
 
     /// The newest unclaimed Codex log of the last week begun in `cwd` and written since `since` (seconds). A log belongs
     /// to one live process: without `excluding`, two Codex chats in the same folder both followed whichever wrote last.
@@ -3256,8 +3334,8 @@ final class RadarEngine {
     }
 
     /// For Source Control (Git.swift): today's sessions and where they work, and the files they wrote today with the
-    /// sessions that wrote each. Called back on the engine's queue.
-    func gitSources(_ completion: @escaping ([GitSession], [String: [String]]) -> Void) {
+    /// sessions that wrote each, and the files their shell commands wrote, deleted or moved. Called back on the engine's queue.
+    func gitSources(_ completion: @escaping ([GitSession], [String: [String]], [String: [String]]) -> Void) {
         queue.async {
             let now = nowMs()
             var list = self.sessions.values.filter { !$0.cwd.isEmpty && ($0.live || $0.lastTs >= self.day0) }.map { S in
@@ -3274,7 +3352,7 @@ final class RadarEngine {
                 for e in F.editors.values where !ids.contains(e.s) { ids.append(e.s) }
                 written[F.p] = ids
             }
-            completion(list, written)
+            completion(list, written, self.G.shellFiles)
         }
     }
 
