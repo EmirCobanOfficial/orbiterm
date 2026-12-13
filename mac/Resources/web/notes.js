@@ -5606,8 +5606,7 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
     return (
       `<h4>${TI.lockShared}<b>${word}</b><span>${esc(mach('notes.trust.shared.where'))}</span></h4>` +
       `<div class="nt-map">${trustNode('laptopLock', here, enc)}<i class="nt-link"></i>${trustNode('cloudLock', server, enc)}${friends}</div>` +
-      trustRows([['swap', tr('notes.trust.shared.https')], ['people', tr('notes.trust.shared.invited')], ['bin', tr('notes.trust.shared.delete')]]) +
-      `<p class="nt-note">${esc(tr('notes.trust.shared.note'))}</p>`
+      trustRows([['swap', tr('notes.trust.shared.https')], ['people', tr('notes.trust.shared.invited')], ['bin', tr('notes.trust.shared.delete')]])
     );
   }
   function openTrust(instant) {

@@ -361,7 +361,6 @@
   "trust.shared.https": "It travels over an encrypted connection (HTTPS).",
   "trust.shared.invited": "Only people invited to this note can open it, and the AI tools they allow.",
   "trust.shared.noOneYet": "no one yet",
-  "trust.shared.note": "Not end-to-end encrypted: Orbiterm’s server can open the note to merge everyone’s changes.",
   "trust.shared.where.mac": "on this Mac and the server",
   "trust.shared.where.win": "on this PC and the server",
   "trust.word": "Encrypted",

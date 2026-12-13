@@ -731,7 +731,6 @@ label.sh-row:hover { background: rgba(var(--accent-rgb), 0.1); }
 .nt-rows { display: grid; gap: 0.4375rem; margin: 0; padding: 0; list-style: none; }
 .nt-rows li { display: grid; grid-template-columns: 0.875rem minmax(0, 1fr); gap: 0.5625rem; text-wrap: pretty; }
 .nt-rows .nt-i { margin-top: 0.1875rem; color: var(--accent-soft); }
-.nt-note { margin: 0.625rem 0 0; padding-top: 0.5625rem; border-top: 1px solid rgba(var(--accent-soft-rgb), 0.16); color: var(--txt3); font-size: 0.6875rem; line-height: 1.45; text-wrap: pretty; }
 @media (prefers-reduced-motion: reduce) {
   .nt-pop { transition: opacity 120ms linear; }
   .nt-pop[data-closed] { transform: none; }
@@ -741,7 +740,6 @@ label.sh-row:hover { background: rgba(var(--accent-rgb), 0.1); }
 }
 @media (prefers-contrast: more) {
   .nt-pop { background: rgb(var(--surface-rgb)); box-shadow: 0 0 0 1px var(--accent-soft), 0 0.75rem 2rem rgba(0, 0, 0, 0.6); color: var(--txt); }
-  .nt-note { color: var(--txt2); }
 }
 
 /* ---- the lock beside Share: one mark in the title bar, before the capsule (tag, meta, chip, LOCK, capsule, |, eye, ⤢).

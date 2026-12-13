@@ -361,7 +361,6 @@
   "trust.shared.https": "Yolda şifreli bağlantıyla (HTTPS) gider.",
   "trust.shared.invited": "Notu yalnızca davet edilenler ve onların izin verdiği AI araçları açabilir.",
   "trust.shared.noOneYet": "henüz kimse yok",
-  "trust.shared.note": "Uçtan uca şifreli değildir: herkesin yazdığını birleştirmek için Orbiterm’in sunucusu notu açabilir.",
   "trust.shared.where.mac": "bu Mac’te ve sunucuda",
   "trust.shared.where.win": "bu bilgisayarda ve sunucuda",
   "trust.word": "Şifreli",
