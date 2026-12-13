@@ -3,10 +3,26 @@
 Each version's lines are its release notes: the app lists them on its "what's new" screen
 (`app/scripts/release.sh <version> "<one line per change>"`).
 
-## Next
+## 0.31.0
 
-- Windows: closing a terminal with its × no longer leaves Orbiterm out of sight: when nothing else of Orbiterm is on screen, the dashboard comes back
+- Profile comments, Steam's way: friends can sign your profile, 6 per page with View all, emoji, spoilers and a warning before a link opens. Settings picks who may comment (everyone, friends, no one), and each new comment brings a notice
+- Speed reader: read the AI's last reply word by word over its pane, as in SwiftRead. The arrows change the pace, = and - the word size
+- Shared env: share a project's .env files with friends from the env view. Each change comes in variable by variable, and a History window shows who changed what. The env view is now a plain editor, as a .env opens in VS Code (⌘S saves)
+- Feedback: attach photos and videos. Drop, paste or pick them, with a preview and progress for each file
+- Friends: a search box over the list, and the screen redone with friend requests on top
+- Friends: AFK shows apart from the status a friend picked, after 5 minutes away or while their computer sleeps
+- Notes: passwords show as dots until the cursor is in them, and any text can be hidden by hand; Copy copies a hidden value without showing it. A lock beside Share shows where a note's encrypted copies are kept
+- Notes: local notes open at once, without waiting for the sync
+- Claude accounts: a new terminal opens with the account you picked last
+- Git Changes: a repo an AI changed outside its own folder shows too
+- Chats panel: the big session cards are back, without the git tree
+- Build board: the person who took a task shows with their profile photo, and a press opens their profile
+- Level up: a long title fits the screen
+- Settings: an unpicked choice stays readable under the mouse
 - Orbited: Save and Copy on the share sheet work again (Save said saved, but nothing was downloaded)
+- Windows: closing a terminal with its × no longer leaves Orbiterm out of sight: when nothing else of Orbiterm is on screen, the dashboard comes back
+- Windows: Claude sign-in finds the Claude CLI and says why no session is live; programs are found on a PATH with Turkish or other non-English letters
+- Windows: Codex chats whose folder starts with \\?\ show their output again
 
 ## 0.30.0
 
