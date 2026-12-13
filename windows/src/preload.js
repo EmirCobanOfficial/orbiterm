@@ -141,6 +141,54 @@ if (full) {
   }
 }
 
+// Files dragged over the dashboard while its feedback window is open (feedbackfiles.js; the Mac's DashboardWebView): the
+// app is asked once per drag, with the files' types only, whether it takes them; if so neither the page's own drop targets
+// nor Chromium (which would open the file) get the drag, and the dropped files' paths go from here to the app, never to the
+// page. Otherwise the drag is the page's as always.
+if (boot.dashboard) {
+  let take; // this drag: undefined, not asked yet; null, the page's; { n, room, video }, the feedback window's
+  let quiet = null;
+  const hasFiles = (e) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  const done = () => {
+    clearTimeout(quiet);
+    quiet = null;
+    if (take) ipcRenderer.send('atl:fbkDragEnd');
+    take = undefined;
+  };
+  const over = (e) => {
+    if (!hasFiles(e)) return;
+    if (take === undefined) {
+      const types = [...e.dataTransfer.items].filter((i) => i.kind === 'file').map((i) => i.type || '');
+      take = ipcRenderer.sendSync('atl:fbkDrag', types) || null;
+    }
+    if (!take) return;
+    swallow(e);
+    e.dataTransfer.dropEffect = take.n > 0 ? 'copy' : 'none';
+    // No dragover for a moment: the drag left the window (or was let go outside it).
+    clearTimeout(quiet);
+    quiet = setTimeout(done, 350);
+  };
+  window.addEventListener('dragenter', over, true);
+  window.addEventListener('dragover', over, true);
+  window.addEventListener('dragleave', (e) => {
+    if (take && hasFiles(e)) swallow(e);
+  }, true);
+  window.addEventListener('drop', (e) => {
+    const t = take;
+    if (!t || !hasFiles(e)) return void done();
+    swallow(e);
+    const paths = t.n > 0 ? [...e.dataTransfer.files].map((f) => {
+      try {
+        return webUtils.getPathForFile(f) || '';
+      } catch {
+        return '';
+      }
+    }).filter(Boolean) : [];
+    done();
+    if (paths.length) ipcRenderer.send('atl:fbkDropped', paths);
+  }, true);
+}
+
 // WKWebView draws the Mac's thin overlay scrollbars; Chromium on Windows draws wide light ones, which glare in a dark
 // page wherever it left them alone (Source Control's lists). Thin ones in the theme's colours instead: an area that
 // hides its own keeps it hidden (its rule is more specific), and the terminal keeps xterm.js's.

@@ -92,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         McpHub.shared.stop()
         Cloud.shared.installOnQuit()
+        FeedbackFiles.cleanUp()
     }
 
     private var finishingWindow: NSPanel?
@@ -236,6 +237,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // ⌘V, ⌘C, ⌘X and ⌘A in the message panels (MessagePanel.editKey).
             if event.type == .keyDown, MessagePanel.editKey(event) { return nil }
+            // ⌘V with files or a picture on the clipboard while the feedback window is open: its attachments (FeedbackFiles).
+            if event.type == .keyDown, FeedbackFiles.pasteKey(event) { return nil }
             // A pinned terminal over another app: the app isn't active, so the menu's keys (⌘C ⌘V ⌘W ⌘F…) don't fire
             // by themselves. Offer them to the menu, which keeps the user's remapped shortcuts.
             if event.type == .keyDown, !NSApp.isActive, event.modifierFlags.contains(.command),

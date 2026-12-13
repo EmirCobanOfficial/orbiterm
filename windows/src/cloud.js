@@ -53,6 +53,9 @@ const APP_CALLS = [
   ['DELETE', new RegExp(`^v1/attachments/${ID}$`)],
   // The speed reader's stats when it closes (pages/reader.js through main.js's term:readerReport), the Mac's Cloud.social call.
   ['POST', /^v1\/reader\/sessions$/],
+  // Feedback with photos or videos (feedbackfiles.js): the feedback with its files' list, then each file's done.
+  ['POST', /^v1\/feedback$/],
+  ['POST', new RegExp(`^v1/feedback/files/${ID}/done$`)],
 ];
 const FILE_PATH = new RegExp(`^v1/attachments/${ID}/file$`);
 // A note's file is 20 MB at most (attachments.js): a download that says it's bigger isn't read.
@@ -743,6 +746,9 @@ function createCloud(opts = {}) {
       if (json && typeof json.until === 'string') failure.until = json.until;
       // A wait in seconds (429 too_frequent on a profile comment); the page counts it down.
       if (json && typeof json.retryAfter === 'number' && Number.isFinite(json.retryAfter)) failure.retryAfter = json.retryAfter;
+      // A file too big for its kind (413 too_big) says which kind and its limit; the feedback window words it.
+      if (json && typeof json.kind === 'string') failure.kind = json.kind;
+      if (json && typeof json.limit === 'number') failure.limit = json.limit;
       return failure;
     } catch {
       return { error: 'offline' };

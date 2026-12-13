@@ -127,6 +127,7 @@ const { createCursorHooks } = require('./cursorhooks');
 const { createMcp } = require('./mcp');
 const { createNotesStore } = require('./notesstore');
 const { createAttachments } = require('./attachments');
+const { createFeedbackFiles } = require('./feedbackfiles');
 const { createNotesSync } = require('./notessync');
 const notesProjects = require('./notesprojects');
 const { createStreamer } = require('./streamer');
@@ -192,6 +193,8 @@ if (!app.requestSingleInstanceLock({ argv: process.argv.slice(1), cwd: process.c
 protocol.registerSchemesAsPrivileged([
   { scheme: 'viktoria', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
   { scheme: 'orbited', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+  // orbiterm-fbk:// (a photo or video picked for feedback, shown large in the feedback window, with Range: feedbackfiles.js).
+  { scheme: 'orbiterm-fbk', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
 ]);
 // Sounds (the turn-finished chime when sound is on, the notices' pings) play without a click on the page first, as on the Mac.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -688,6 +691,28 @@ const notesSync = createNotesSync({
     // The file picker opens over the window of the page that asked (the dashboard, or a note's window).
     parent: (wc) => (wc && !wc.isDestroyed() ? BrowserWindow.fromWebContents(wc) || dash : dash),
   }),
+});
+// Photos and videos sent with feedback (feedbackfiles.js; the Mac's FeedbackFiles.swift): picked, checked and uploaded here, the
+// dashboard's feedback window only sees what each file is.
+// What it shows of each file (a small picture, the drop overlay, each upload's progress) goes to the dashboard's page as
+// window.__radar.<fn>(value), as the Mac's radar.push.
+const feedbackFiles = createFeedbackFiles({
+  cloud, request: (o) => net.request(o), dialog, parent: () => dash, nativeImage, clipboard,
+  push: (fn, value) => toDash(`${fn}(${JSON.stringify(value === undefined ? null : value)})`),
+});
+// Pasted pictures (written in the temp folder) go with the app.
+app.on('will-quit', () => feedbackFiles.cleanUp());
+// Files dragged over the dashboard while the feedback window is open (preload.js, the dashboard's page only): their types
+// first, for the overlay and whether they're taken (answered at once, the drag's cursor depends on it), then the paths of
+// the dropped ones, which never reach the page.
+ipcMain.on('atl:fbkDrag', (e, mimes) => {
+  e.returnValue = e.sender === pageOf(dashView) ? feedbackFiles.drag(mimes) : null;
+});
+ipcMain.on('atl:fbkDragEnd', (e) => {
+  if (e.sender === pageOf(dashView)) feedbackFiles.dragEnd();
+});
+ipcMain.on('atl:fbkDropped', (e, paths) => {
+  if (e.sender === pageOf(dashView)) feedbackFiles.dropped(paths);
 });
 // The folder each of the app's terminals is in: the AI's own when one runs there (the engine reads it from its records), else
 // the folder the terminal opened in (Windows doesn't tell another process's current folder, the Mac's Proc.cwd). For the
@@ -1562,6 +1587,8 @@ function createDashboard() {
     // it stays the shell's). While Settings › Shortcuts records new keys, every key goes to it, not the page or the menu.
     v.webContents.on('before-input-event', (e, input) => {
       if (v === dashView && shortcuts.recordInput(input)) return e.preventDefault();
+      // Ctrl+V with files or a picture on the clipboard while the feedback window is open: its attachments (feedbackfiles.js).
+      if (v === dashView && feedbackFiles.pasteKey(input, v.webContents)) return e.preventDefault();
       const chatsKeys = shortcuts.combo('chatsList');
       if (input.type === 'keyDown' && chatsKeys && shortcuts.comboOf(input) === chatsKeys) {
         e.preventDefault();
@@ -5805,6 +5832,10 @@ ipcMain.handle('atl:post', async (e, name, body) => {
           return await shareCard.handle(body);
         }
         if (body.type === 'readerWpm') return readerWpm(body);
+        if (feedbackFiles.handles(body.type)) {
+          if (e.sender !== pageOf(dashView)) throw new Error('not this page');
+          return await feedbackFiles.handle(body, e.sender);
+        }
         if (body.type === 'terminalFont') return await terminalFont(body.size, body.family);
         if (body.type === 'terminalFonts') return { families: await termFont.families() };
         if (body.type === 'refresh') return await cloud.handle(body), cloudState();
@@ -6323,6 +6354,7 @@ app.whenReady().then(() => {
   if (PROBE && app.dock) app.dock.hide();
   orbited.attach(session.defaultSession);
   orbited.init();
+  feedbackFiles.attach(session.defaultSession);
   mascotAsset.init(); // the pak from an earlier run is hashed (off the main thread) before she may come up
   // Help › About Orbiterm: the name and the version (a staging build's says so, as the dashboard does).
   app.setAboutPanelOptions({ applicationName: 'Orbiterm', applicationVersion: cloudVersion() });

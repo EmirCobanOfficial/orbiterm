@@ -695,13 +695,149 @@
 .mn-wrap { position: relative; }
 .fbk .pk-title svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
 .fbk .pk-title svg circle { fill: currentColor; stroke: none; }
-.pk.hk.fbk { width: min(520px, 92vw); }
+.pk.hk.fbk { width: min(32.5rem, 92vw); }
 .fbk .pk-title svg { width: 16px; height: 16px; color: var(--accent); filter: drop-shadow(0 0 6px rgba(var(--glow), 0.8)); }
-.fbk-field { height: auto; margin: 0; padding: 10px 12px; }
-.fbk-field textarea { flex: 1; min-width: 0; height: 150px; padding: 0; border: 0; outline: 0; resize: none; background: transparent; color: var(--hi); font: 13px/1.5 var(--font); caret-color: var(--accent); }
-.fbk-field textarea::placeholder { color: var(--dim2); }
 .fbk .pk-foot .fbk-status { min-height: 0; color: var(--dim); }
 .fbk .pk-foot .fbk-status.full { color: var(--amber); }
+.fbk .pk-foot .fbk-status.wait { color: var(--accent-soft); }
+.fbk .pk-foot .fbk-status b { color: var(--hi); font-weight: 700; }
+.fbk .pk-foot { position: relative; }
+.fbk .pk-foot .fbk-send { min-width: 4.25rem; }
+
+/* Its photos and videos (araştırma/feedback-ekleri, option 1 "Tray"): each file a small picture inside the message box, under
+   the words, as in Messages, Slack and Discord; a click opens it large, as Quick Look does. The pictures come from the app
+   (FeedbackFiles.swift: a small JPEG, a video's first second), the big view from orbiterm-fbk://file/<ref>; never a path. */
+.fbk, .fbk-ql {
+  --fe-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --fe-hair: rgba(var(--accent-rgb), 0.16);
+  --fe-ring: inset 0 0 0 1px rgba(255, 244, 230, 0.1);
+  --fe-deep: rgb(var(--deep-rgb));
+  --fe-err: var(--red-soft);
+  --fe-err-bg: rgba(var(--red-rgb), 0.08);
+  --fe-err-line: rgba(var(--red-rgb), 0.38);
+  --fe-same: var(--amber);
+  --fe-same-bg: rgba(var(--amber-rgb), 0.07);
+  --fe-same-line: rgba(var(--amber-rgb), 0.4);
+}
+.fbk-ic { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.fbk-ic.fill { fill: currentColor; stroke: none; }
+.fbk-ic .dot { fill: currentColor; stroke: none; }
+
+/* the message box: the words, the files under them, and a bar at its foot (the one way to add, also by keyboard, WCAG
+   2.5.7; that drop and paste work; the count) */
+.fbk-field.fbk-box { flex-direction: column; align-items: stretch; gap: 0; height: auto; margin: 0; padding: 0; }
+.fbk-box textarea { flex: none; min-width: 0; height: 9.375rem; padding: 0.625rem 0.75rem 0; border: 0; outline: 0; resize: none; background: transparent; color: var(--hi); font: 13px/1.5 var(--font); caret-color: var(--accent); }
+.fbk-box textarea::placeholder { color: var(--dim2); }
+.fbk-box.has textarea { height: 5.5rem; }
+
+.fbk-tray { display: flex; gap: 0.5rem; padding: 0.625rem 0.75rem; overflow-x: auto; scrollbar-width: none; }
+.fbk-tray::-webkit-scrollbar { display: none; }
+.fbk-tray:empty { display: none; }
+.fbk-tile { position: relative; flex: none; width: 6.5rem; margin: 0; }
+.fbk-pic { position: relative; display: block; width: 6.5rem; height: 4.875rem; padding: 0; overflow: hidden; border: 0; border-radius: 0.375rem; background: var(--fe-deep); box-shadow: var(--fe-ring); cursor: zoom-in; }
+.fbk-pic img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; transition: transform 0.2s var(--fe-ease); }
+.fbk-pic:hover img { transform: scale(1.03); }
+.fbk-pic:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+.fbk-mark { display: contents; }
+.fbk-doc { display: grid; width: 100%; height: 100%; place-items: center; background: repeating-linear-gradient(135deg, rgba(255, 244, 230, 0.03) 0 6px, transparent 6px 12px); color: var(--txt3); font: 700 0.625rem/1 var(--font); letter-spacing: 0.08em; }
+.fbk-tile .fe-x { position: absolute; top: -0.4375rem; right: -0.4375rem; z-index: 2; }
+.fbk-cap { display: block; margin-top: 0.3125rem; overflow: hidden; color: var(--txt2); font: 0.65625rem/1.25 var(--font); white-space: nowrap; }
+.fbk-cap i { display: block; color: var(--dim); font-style: normal; font-variant-numeric: tabular-nums; }
+.fbk-tile.same .fbk-pic { box-shadow: 0 0 0 2px var(--fe-same), 0 0 14px rgba(var(--amber-rgb), 0.45); }
+.fbk-tile.same .fbk-cap { color: var(--fe-same); }
+.fbk-tile.in { animation: fbk-in 0.18s var(--fe-ease) both; }
+@keyframes fbk-in { from { opacity: 0; transform: scale(0.96); } }
+
+.fbk-bar { display: flex; align-items: center; gap: 0.625rem; height: 2.25rem; padding: 0 0.375rem; border-top: 1px solid var(--fe-hair); background: rgba(var(--accent-rgb), 0.035); }
+.fbk-add { display: inline-flex; align-items: center; gap: 0.4375rem; height: 1.75rem; padding: 0 0.625rem 0 0.5rem; border: 1px solid rgba(var(--accent-rgb), 0.35); border-radius: 0.375rem; background: rgba(var(--accent-rgb), 0.08); color: var(--accent-soft); font: 0.75rem/1 var(--font); white-space: nowrap; cursor: pointer; }
+.fbk-add .fbk-ic { font-size: 0.875rem; }
+.fbk-add:hover:not(:disabled) { border-color: var(--accent); background: rgba(var(--accent-rgb), 0.16); color: var(--hi); }
+.fbk-add:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+.fbk-add:disabled { border-color: rgba(var(--dim2-rgb), 0.9); background: transparent; color: var(--dim); cursor: default; }
+.fbk-hint { flex: 1; min-width: 0; overflow: hidden; color: var(--dim); font: 0.6875rem/1 var(--font); white-space: nowrap; text-overflow: ellipsis; }
+.fbk-hint kbd { padding: 0.125rem 0.25rem; border-radius: 0.1875rem; background: rgba(255, 244, 230, 0.08); color: var(--txt2); font: inherit; }
+.fbk-count { padding-right: 0.375rem; color: var(--txt3); font: 0.6875rem/1 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fbk-count b { color: var(--hi); }
+.fbk-count.full b { color: var(--accent-soft); }
+
+/* what couldn't go, said under the box until its × or the next pick */
+.fbk-notes { display: flex; flex-direction: column; gap: 0.375rem; margin-top: 0.5rem; }
+.fbk-notes:empty { display: none; }
+.fbk-note { display: grid; grid-template-columns: 1rem minmax(0, 1fr) 1.5rem; align-items: start; gap: 0.5rem; padding: 0.5rem 0.25rem 0.5rem 0.625rem; border: 1px solid var(--fe-err-line); border-radius: 0.375rem; background: var(--fe-err-bg); color: var(--fe-err); font: 0.71875rem/1.45 var(--font); animation: fbk-in 0.2s var(--fe-ease) both; }
+.fbk-note > .fbk-ic { margin-top: 0.125rem; font-size: 0.875rem; }
+.fbk-note b { color: var(--hi); font-weight: 600; }
+.fbk-note .why { display: block; color: var(--fe-err); }
+.fbk-note.same { border-color: var(--fe-same-line); background: var(--fe-same-bg); color: var(--fe-same); }
+.fbk-note.same .why { color: var(--fe-same); }
+.fbk-note .nx { display: grid; width: 1.5rem; height: 1.5rem; padding: 0; place-items: center; border: 0; border-radius: 0.25rem; background: transparent; color: var(--txt3); font-size: 0.75rem; cursor: pointer; }
+.fbk-note .nx:hover { background: rgba(255, 244, 230, 0.08); color: var(--hi); }
+.fbk-note .nx:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 1px; }
+.fbk-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* a video's marks: the play disc and its length */
+.fe-play { position: absolute; left: 50%; top: 50%; display: grid; width: 1.75rem; height: 1.75rem; margin: -0.875rem 0 0 -0.875rem; place-items: center; border-radius: 50%; background: rgba(var(--bg-rgb), 0.62); box-shadow: inset 0 0 0 1px rgba(255, 244, 230, 0.22), 0 2px 10px rgba(0, 0, 0, 0.5); color: #fff; font-size: 0.75rem; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.fe-play .fbk-ic { margin-left: 2px; }
+.fe-dur { position: absolute; right: 0.3125rem; bottom: 0.3125rem; padding: 0.125rem 0.3125rem; border-radius: 0.25rem; background: rgba(0, 0, 0, 0.7); color: #fff; font: 600 0.65625rem/1 var(--font); font-variant-numeric: tabular-nums; }
+
+/* remove, on a picture: a small glass disc, always there (not only on hover); 24px to hit (WCAG 2.5.8) */
+.fe-x { display: grid; width: 1.25rem; height: 1.25rem; padding: 0; place-items: center; border: 0; border-radius: 50%; background: rgba(var(--bg-rgb), 0.78); box-shadow: inset 0 0 0 1px rgba(255, 244, 230, 0.2), 0 1px 4px rgba(0, 0, 0, 0.5); color: var(--txt); font-size: 0.6875rem; cursor: pointer; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); isolation: isolate; }
+.fe-x::before { content: ""; position: absolute; inset: -2px; border-radius: 50%; }
+.fe-x .fbk-ic { stroke-width: 2; }
+.fe-x:hover { background: var(--red); color: #fff; }
+.fe-x:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 1px; }
+
+/* sending: each picture its own progress (a ring while it goes up, ✓ once it's up), a bar on the foot's top edge for all */
+.fbk.sending .fbk-tile .fe-x { display: none; }
+.fbk.sending .fbk-box textarea { color: var(--txt3); }
+.fe-ring { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(var(--deep-rgb), 0.58); color: var(--hi); font: 700 0.6875rem/1 var(--font); font-variant-numeric: tabular-nums; }
+.fe-ring svg { position: absolute; width: 2.375rem; height: 2.375rem; transform: rotate(-90deg); }
+.fe-ring circle { fill: none; stroke-width: 3; }
+.fe-ring .bg { stroke: rgba(255, 244, 230, 0.16); }
+.fe-ring .fg { stroke: var(--accent-soft); stroke-linecap: round; filter: drop-shadow(0 0 4px rgba(var(--accent-rgb), 0.9)); transition: stroke-dasharray 0.2s linear; }
+.fe-wait { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(var(--deep-rgb), 0.62); color: var(--txt3); font: 600 0.625rem/1 var(--font); letter-spacing: 0.04em; }
+.fe-done, .fe-fail { position: absolute; right: 0.3125rem; top: 0.3125rem; display: grid; width: 1.125rem; height: 1.125rem; place-items: center; border-radius: 50%; background: var(--green); color: var(--ink); font-size: 0.625rem; box-shadow: 0 0 8px rgba(var(--green-rgb), 0.6); animation: fbk-pop 0.24s linear(0, 0.6 25%, 1.08 55%, 0.98 80%, 1) both; }
+.fe-fail { background: var(--red); color: #fff; box-shadow: 0 0 8px rgba(var(--red-rgb), 0.6); }
+.fe-done .fbk-ic { stroke-width: 2.4; }
+@keyframes fbk-pop { from { transform: scale(0.6); } }
+.fe-bar { position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: rgba(var(--accent-rgb), 0.18); }
+.fe-bar[hidden] { display: none; }
+.fe-bar::after { content: ""; position: absolute; inset: 0 auto 0 0; width: calc(var(--p, 0) * 1%); background: linear-gradient(90deg, var(--accent), var(--accent-soft)); box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.8); transition: width 0.2s linear; }
+
+/* files dragged over the window: its whole body is the target, larger than its drawn edge (NN/g); shown only when some
+   of them can go (HIG Drag and drop) */
+.fbk-drop { position: absolute; inset: 2.125rem 0 0; z-index: 8; display: grid; place-items: center; padding: 0.75rem; background: rgba(var(--panel-rgb), 0.82); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); animation: fbk-fade 0.12s ease-out both; pointer-events: none; }
+.fbk-drop[hidden] { display: none; }
+.fbk-drop > div { display: flex; width: 100%; height: 100%; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; border: 2px dashed rgba(var(--accent-rgb), 0.75); border-radius: 0.625rem; background: radial-gradient(ellipse at 50% 45%, rgba(var(--accent-rgb), 0.16), transparent 70%); box-shadow: inset 0 0 30px rgba(var(--accent-rgb), 0.12); }
+.fbk-drop .fbk-ic { color: var(--accent); font-size: 2.5rem; stroke-width: 1.4; filter: drop-shadow(0 0 10px rgba(var(--accent-rgb), 0.7)); }
+.fbk-drop b { color: var(--hi); font: 700 1rem/1.2 var(--font); letter-spacing: 0.02em; }
+.fbk-drop span { color: var(--txt3); font: 0.75rem/1.4 var(--font); }
+@keyframes fbk-fade { from { opacity: 0; } }
+
+/* the big view: Quick Look over the whole app, the feedback window dimmed behind; space, ← →, esc */
+.fbk-scrim { position: fixed; inset: 0; z-index: 3000; background: rgba(var(--deep-rgb), 0.66); -webkit-backdrop-filter: blur(10px) saturate(1.2); backdrop-filter: blur(10px) saturate(1.2); animation: fbk-fade 0.12s ease-out both; }
+.fbk-ql { position: fixed; left: 50%; top: 50%; z-index: 3100; display: flex; width: min(58rem, 86vw); flex-direction: column; overflow: hidden; border-radius: 0.875rem; background: rgba(var(--surface-rgb), 0.96); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 0 0 1px rgba(var(--accent-rgb), 0.28), 0 40px 120px rgba(0, 0, 0, 0.7); transform: translate(-50%, -50%); color: var(--txt); font: 0.75rem/1.4 var(--font); animation: fbk-ql 0.24s var(--fe-ease) both; }
+.fbk-ql.key { animation: fbk-fade 0.12s ease-out both; }
+@keyframes fbk-ql { from { opacity: 0; transform: translate(-50%, -50%) scale(0.96); } }
+.fbk-ql header { display: flex; align-items: center; gap: 0.75rem; height: 2.75rem; padding: 0 0.625rem 0 1rem; border-bottom: 1px solid var(--fe-hair); }
+.fbk-ql header .nm { flex: 1; min-width: 0; overflow: hidden; color: var(--hi); font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.fbk-ql header .of { color: var(--txt3); font-variant-numeric: tabular-nums; }
+.fbk-ql .nav { display: flex; gap: 0.25rem; }
+.fbk-ql .nav button, .fbk-ql footer button { display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem; height: 1.875rem; min-width: 1.875rem; padding: 0 0.5rem; border: 1px solid rgba(var(--accent-rgb), 0.3); border-radius: 0.375rem; background: transparent; color: var(--txt); font: inherit; cursor: pointer; }
+.fbk-ql .nav button:disabled { opacity: 0.35; cursor: default; }
+.fbk-ql button:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+.fbk-ql .view { display: flex; height: min(31rem, 64vh); min-height: 0; align-items: center; justify-content: center; padding: 1rem; background: radial-gradient(ellipse at 50% 40%, rgba(var(--accent-rgb), 0.06), transparent 70%), var(--fe-deep); }
+.fbk-ql .view img, .fbk-ql .view video { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 0.25rem; box-shadow: 0 0 0 1px rgba(255, 244, 230, 0.08), 0 10px 40px rgba(0, 0, 0, 0.6); }
+.fbk-ql footer { display: flex; align-items: center; gap: 0.5rem; height: 3rem; padding: 0 0.625rem 0 1rem; border-top: 1px solid var(--fe-hair); }
+.fbk-ql footer .meta { flex: 1; min-width: 0; overflow: hidden; color: var(--txt3); font-variant-numeric: tabular-nums; white-space: nowrap; text-overflow: ellipsis; }
+.fbk-ql footer .meta b { color: var(--txt); font-weight: 600; }
+.fbk-ql footer .rm { border-color: var(--fe-err-line); color: var(--fe-err); }
+.fbk-ql footer .rm:hover { background: var(--fe-err-bg); }
+.fbk-ql footer .done { border-color: var(--accent); background: var(--accent); color: var(--ink); font-weight: 700; }
+.fbk-ql kbd { color: var(--dim); font: inherit; }
+
+@media (prefers-reduced-motion: reduce) {
+  .fbk *, .fbk *::before, .fbk *::after, .fbk-ql, .fbk-ql *, .fbk-scrim { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
 
 /* -- restrictions: the chip after your name (red suspended, amber restricted, green an accepted appeal) and its window -- */
 #top .sx-chip { flex: none; height: 1.375rem; padding: 0 0.625rem; border: 1px solid rgba(var(--amber-rgb), 0.7); border-radius: 999px; background: rgba(var(--amber-rgb), 0.12); color: var(--amber); font: 600 0.75rem/1 var(--font-sans); letter-spacing: 0.02em; cursor: pointer; -webkit-app-region: no-drag; animation: id-in 200ms ease-out; }

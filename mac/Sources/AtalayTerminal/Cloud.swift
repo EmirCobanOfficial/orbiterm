@@ -793,6 +793,9 @@ final class Cloud {
             if let until = (json as? [String: Any])?["until"] as? String { failure["until"] = until }
             // A wait in seconds (429 too_frequent on a profile comment); the page counts it down.
             if let wait = (json as? [String: Any])?["retryAfter"] as? NSNumber { failure["retryAfter"] = wait.doubleValue }
+            // A file too big for its kind (413 too_big) says which kind and its limit; the feedback window words it.
+            if let kind = (json as? [String: Any])?["kind"] as? String { failure["kind"] = kind }
+            if let limit = (json as? [String: Any])?["limit"] as? Int { failure["limit"] = limit }
             return failure
         } catch {
             return ["error": "offline"]
@@ -1030,6 +1033,10 @@ final class CloudBridge: NSObject, WKScriptMessageHandlerWithReply {
                 default:
                     replyHandler(nil, "unknown op")
                 }
+            // Photos and videos sent with feedback (FeedbackFiles.swift): the dashboard's feedback window only.
+            case "fbkPick", "fbkReset", "fbkZone", "fbkSend", "fbkDrop":
+                guard fromDashboard else { return replyHandler(nil, "not this page") }
+                replyHandler(await FeedbackFiles.handle(body), nil)
             case "revealFile":
                 replyHandler(Self.reveal(path: body["path"] as? String ?? ""), nil)
             case "fetchImage":

@@ -207,7 +207,7 @@ enum Attachments {
     @MainActor static let downloadSlot = Slots(2)
 
     /// A session that keeps nothing on disk, for the transfers (their addresses are signed and short-lived).
-    private static let session: URLSession = {
+    static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.urlCache = nil
         c.timeoutIntervalForRequest = 60

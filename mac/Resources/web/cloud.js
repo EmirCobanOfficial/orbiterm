@@ -72,6 +72,20 @@ window.Cloud = (() => {
   let shownNameError = null;
   let waitFor = null; // { test, then, until }: runs once a state shows the name just sent
   let feedbackDraft = ''; // the feedback window's text, kept until it's sent
+  let feedbackFiles = []; // and its photos and videos, { ref, name, size, mime, kind } (the app keeps the files, by ref)
+  let feedbackSending = false; // a send is under way (the window may have been closed and opened again meanwhile)
+  let feedbackRepaint = null; // the open feedback window's redraw, for a send that ends after it was opened again
+  // What the app does for the window beyond pick and send (FeedbackFiles.swift: paste, drop, the big view). The Windows app
+  // shares this page and doesn't yet: there the files are picked only, and a click on one opens nothing.
+  let fbkApp = false;
+  let fbkTaking = false; // the app is looking at files dropped or pasted on the window (FeedbackFiles.swift begin)
+  let feedbackUp = null; // while files go up: each one's { sent, total } and then { done }, by ref (FeedbackFiles.swift pushes it)
+  let feedbackHooks = null; // the open feedback window's answers to the app: the drop overlay, dropped files, upload progress
+  // Any window that takes the feedback window's place (close, an update, What's New, sign-out) lets go of it first: the app
+  // stops taking drops for it and its big view's keys go.
+  function leaveFeedback() {
+    if (feedbackHooks) feedbackHooks.leave();
+  }
   // Restrictions (the API's sanctions.ts): v1/me/sanctions, asked once signed in, every 15 minutes, when the heartbeat's
   // `suspended` changes and after an appeal. { id, scope: social | feedback | full, state: active | lifted, notice, ends_at,
   // appeal, appeals_left }; 'lifted' ones are those an accepted appeal lifted lately.
@@ -315,6 +329,7 @@ window.Cloud = (() => {
   function openUpdate() {
     if (!S || !S.update || modal === 'first' || modal === 'update') return;
     const u = S.update, lines = noteLines(u.notes);
+    leaveFeedback();
     modal = 'update';
     tellModal(true);
     root.className = 'on';
@@ -374,6 +389,7 @@ window.Cloud = (() => {
     const li = (l, rest) =>
       `<li${rest ? ' class="wn-rest" hidden' : ''}>${richText(l.text)}${l.voted ? ` <em class="wn-voted">${esc(t('cloud.whatsnew.voted'))}</em>` : ''}</li>`;
     wnBack = modal === 'menu' ? window.Settings?.current() || 'settings' : modal === 'whatsnew' || modal === 'tips' ? wnBack : null;
+    leaveFeedback();
     modal = 'whatsnew';
     tellModal(true);
     root.className = 'on';
@@ -413,6 +429,7 @@ window.Cloud = (() => {
     const keyOf = await WhatsNew.keys();
     if (modal === 'first' || modal === 'update') return;
     wnBack = modal === 'menu' ? window.Settings?.current() || 'settings' : modal === 'whatsnew' || modal === 'tips' ? wnBack : null;
+    leaveFeedback();
     modal = 'tips';
     tellModal(true);
     root.className = 'on';
@@ -538,6 +555,7 @@ window.Cloud = (() => {
 
   function openFirst() {
     if (modal === 'first') return;
+    leaveFeedback();
     modal = 'first';
     tellModal(true);
     root.className = 'on first';
@@ -861,6 +879,65 @@ window.Cloud = (() => {
   // Goes straight to the developer with who sent it and when, no e-mail; ⌘↩ sends, esc goes back to the menu. Up to
   // 4000 characters (the API and the database hold the same limit); the count shows once it's close.
   const FEEDBACK_MAX = 4000;
+  // Photos and videos go with it (araştırma/feedback-ekleri, option 1 "Tray"): each one a small picture inside the box, under
+  // the words. The app picks, pastes and takes the files dropped on the window, checks each one (type, first bytes, 10 MB a
+  // photo, 50 MB a video, 4 files with 1 video at most, the same picture twice), makes its small picture and does the upload;
+  // the page gets what each file is under a ref and shows one large from orbiterm-fbk://file/<ref>. It never sees a path.
+  const FBK_FILES = 4;
+  const askApp = (type, payload) => {
+    try {
+      return window.webkit.messageHandlers.cloud.postMessage(Object.assign({ type }, payload)).catch(() => ({ error: 'offline' }));
+    } catch {
+      return Promise.resolve({ error: 'offline' });
+    }
+  };
+  const fbkSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+  const fbkDur = (s) => {
+    const n = Math.max(0, Math.round(s || 0));
+    return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+  };
+  // A long name loses its middle: file names differ at their end ("…19.30.12.png", "…19.31.40.png").
+  const fbkMid = (name, n) => {
+    const c = [...String(name || '')];
+    if (c.length <= n) return c.join('');
+    const tail = Math.min(c.length, Math.round(n * 0.72));
+    return c.slice(0, n - 1 - tail).join('') + '…' + c.slice(-tail).join('');
+  };
+  const fbkType = (f) => (String(f.name).includes('.') ? String(f.name).split('.').pop().toUpperCase() : '');
+  const fbkSrc = (ref) => `orbiterm-fbk://file/${encodeURIComponent(ref)}`;
+  const fbkRing = (p) => `<span class="fe-ring"><svg viewBox="0 0 40 40"><circle class="bg" cx="20" cy="20" r="16"/><circle class="fg" cx="20" cy="20" r="16" stroke-dasharray="${((p / 100) * 100.5).toFixed(1)} 200"/></svg>${p}%</span>`;
+  const FBK_SVG = (d, box = 16, cls = '') => `<svg class="fbk-ic${cls}" viewBox="0 0 ${box} ${box}" aria-hidden="true">${d}</svg>`;
+  const FBK_IC = {
+    plus: FBK_SVG('<path d="M8 3v10M3 8h10"/>'),
+    x: FBK_SVG('<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>'),
+    play: FBK_SVG('<path d="M5.2 3.4v9.2a.6.6 0 0 0 .9.5l7.3-4.6a.6.6 0 0 0 0-1L6.1 2.9a.6.6 0 0 0-.9.5z"/>', 16, ' fill'),
+    check: FBK_SVG('<path d="M3.5 8.4l2.9 2.9 6.1-6.4"/>'),
+    warn: FBK_SVG('<path d="M8 2.2 14.3 13H1.7z"/><path d="M8 6.4v3.1"/><circle class="dot" cx="8" cy="11.3" r=".55"/>'),
+    same: FBK_SVG('<rect x="2.5" y="4.5" width="7.5" height="9" rx="1.4"/><path d="M6 4.5V3.6c0-.8.6-1.4 1.4-1.4h4.7c.8 0 1.4.6 1.4 1.4v6.3c0 .8-.6 1.4-1.4 1.4H10"/>'),
+    drop: FBK_SVG('<path d="M12 3.5v10.5M7.8 10l4.2 4.2 4.2-4.2"/><path d="M3.5 14.5v3.2c0 1.2 1 2.3 2.3 2.3h12.4c1.3 0 2.3-1 2.3-2.3v-3.2"/>', 24),
+    left: FBK_SVG('<path d="M10 3.5 5.5 8l4.5 4.5"/>'),
+    right: FBK_SVG('<path d="M6 3.5 10.5 8 6 12.5"/>'),
+  };
+  // A file that can't go, or the API's refusal at send time, in words that name the limit (the window's status line).
+  const fbkErr = (e) => {
+    const key = { too_big: e.kind === 'video' ? 'videoBig' : 'imageBig', bad_type: 'badType', empty: 'badType', too_many_files: 'tooMany', day_limit: 'dayLimit', read: 'read' }[e.error];
+    const msg = key ? t(`cloud.feedback.err.${key}`) : errorText(e.error, e.until);
+    return e.name ? `${msg} · ${e.name}` : msg;
+  };
+  // A file that wasn't added (picked, pasted or dropped), as its note under the box: { same, name, why }.
+  const fbkNote = (e) => {
+    if (e.error === 'same_file') return { same: true, ref: e.same, name: e.name || '', why: t('cloud.feedback.why.same', { other: e.sameName || '' }) };
+    let why;
+    if (e.error === 'too_big') {
+      const video = e.kind === 'video';
+      why = e.size ? t(video ? 'cloud.feedback.why.videoBig' : 'cloud.feedback.why.imageBig', { size: fbkSize(e.size) }) : t(video ? 'cloud.feedback.err.videoBig' : 'cloud.feedback.err.imageBig');
+    } else if (e.error === 'bad_type') why = t('cloud.feedback.why.badType');
+    else if (e.error === 'too_many_files') why = t(e.kind === 'video' && e.videos ? 'cloud.feedback.why.oneVideo' : 'cloud.feedback.why.fourFiles');
+    else if (e.error === 'read' || e.error === 'empty') why = t('cloud.feedback.err.read');
+    else why = errorText(e.error, e.until);
+    return { name: e.name || '', why };
+  };
+
   // Feedback (the activity bar's foot): a window of its own that sends straight to the developer.
   function openFeedback() {
     if (modal) return;
@@ -872,41 +949,373 @@ window.Cloud = (() => {
         <div class="pk-border"></div>
         <div class="pk-title"><span class="lights"><i class="l-close" title="${esc(t('common.close'))}"></i><i class="l-min"></i><i class="l-max"></i></span>${BUBBLE}<b>${esc(t('cloud.feedback.title'))}</b></div>
         <div class="hk-body">
-          <label class="hk-field fbk-field"><textarea class="fbk-in" maxlength="${FEEDBACK_MAX}" placeholder="${esc(t('cloud.feedback.placeholder'))}"></textarea></label>
+          <div class="hk-field fbk-field fbk-box">
+            <textarea class="fbk-in" maxlength="${FEEDBACK_MAX}" placeholder="${esc(t('cloud.feedback.placeholder'))}"></textarea>
+            <div class="fbk-tray" role="list" aria-label="${esc(t('cloud.feedback.attached'))}"></div>
+            <div class="fbk-bar"><button type="button" class="fbk-add">${FBK_IC.plus}${esc(t('cloud.feedback.attach'))}</button><span class="fbk-hint"></span><span class="fbk-count"></span></div>
+          </div>
+          <div class="fbk-notes"></div>
+          <div class="fbk-live" aria-live="polite"></div>
         </div>
-        <div class="pk-foot"><span class="pk-sel hk-status fbk-status"></span><button class="pk-ok fbk-send" title="${MOD}↩" disabled>${esc(t('cloud.feedback.send'))}</button></div>
+        <div class="pk-foot"><span class="fe-bar" hidden></span><span class="pk-sel hk-status fbk-status"></span><button class="pk-ok fbk-send" title="${MOD}↩" disabled>${esc(t('cloud.feedback.send'))}</button></div>
+        <div class="fbk-drop" aria-hidden="true" hidden><div>${FBK_IC.drop}<b></b><span></span></div></div>
       </div>`;
     const $ = (sel) => root.querySelector(sel);
-    const box = $('.fbk-in'), send = $('.fbk-send'), status = $('.fbk-status');
+    const win = $('.fbk'), box = $('.fbk-in'), send = $('.fbk-send'), status = $('.fbk-status');
+    const field = $('.fbk-box'), tray = $('.fbk-tray'), add = $('.fbk-add'), hint = $('.fbk-hint'), count = $('.fbk-count');
+    const notesEl = $('.fbk-notes'), live = $('.fbk-live'), bar = $('.fe-bar'), drop = $('.fbk-drop');
+    let picking = false; // the picker (or a paste) is being looked at: one at a time, so the count can't be gone around
+    let notes = []; // what wasn't added, until its × or the next pick
+    let same = null; // the file a "same picture" note points at: its tile has an amber ring
+    const fresh = new Set(); // files just added: they come in once with a small animation
+    let zoneKey = null; // what the app was last told about drops (FeedbackFiles.zone)
+    let ql = null; // the big view: { ref }
+    const busy = () => picking || feedbackSending || fbkTaking;
+    const here = () => modal === 'feedback' && root.contains(add);
+    const tell = (msg) => (live.textContent = msg);
     const say = (cls, msg) => {
       status.className = `pk-sel hk-status fbk-status ${cls}`;
       status.textContent = msg;
     };
+
+    // The app takes files dropped on the dashboard (and ⌘V's) while this window is open, counting the ones it shows; while it is
+    // busy (a pick, a send, files being looked at) the app holds a drag without taking it.
+    const zone = () => {
+      const on = here();
+      const have = feedbackFiles.map((f) => f.ref);
+      const key = on ? have.join(',') : '-';
+      if (key === zoneKey) return;
+      zoneKey = key;
+      if (!on) drop.hidden = true;
+      askApp('fbkZone', { on, have });
+    };
+
+    const tile = (f) => {
+      const vid = f.kind === 'video' ? `<span class="fe-play">${FBK_IC.play}</span>${f.dur ? `<span class="fe-dur">${fbkDur(f.dur)}</span>` : ''}` : '';
+      const meta = f.kind === 'video' && f.dur ? `${fbkDur(f.dur)} · ${fbkSize(f.size)}` : fbkSize(f.size);
+      const pic = f.thumb ? `<img src="${esc(f.thumb)}" alt="">` : `<span class="fbk-doc">${esc(fbkType(f))}</span>`;
+      return `<figure class="fbk-tile${f.ref === same ? ' same' : ''}${fresh.has(f.ref) ? ' in' : ''}" role="listitem" data-ref="${esc(f.ref)}">
+        <button type="button" class="fbk-pic" aria-label="${esc(t('cloud.feedback.openAria', { name: f.name, meta }))}">${pic}${vid}<span class="fbk-mark"></span></button>
+        <button type="button" class="fe-x" title="${esc(t('cloud.feedback.remove'))}" aria-label="${esc(t('cloud.feedback.removeAria', { name: f.name }))}">${FBK_IC.x}</button>
+        <figcaption class="fbk-cap" title="${esc(f.name)}">${esc(fbkMid(f.name, 16))}<i>${meta}</i></figcaption></figure>`;
+    };
+    const paintTray = () => {
+      tray.innerHTML = feedbackFiles.map(tile).join('');
+      fresh.clear();
+      paintMarks();
+    };
+    const paintNotes = () => {
+      notesEl.innerHTML = notes
+        .map((n, i) => {
+          const who = n.name ? withLinks('cloud.feedback.notAdded', { name: `<b title="${esc(n.name)}">${esc(fbkMid(n.name, 30))}</b>` }) : '';
+          return `<div class="fbk-note${n.same ? ' same' : ''}" role="${n.same ? 'status' : 'alert'}">${n.same ? FBK_IC.same : FBK_IC.warn}<span>${who}<span class="why">${esc(n.why)}</span></span><button type="button" class="nx" data-i="${i}" aria-label="${esc(t('cloud.feedback.dismiss'))}">${FBK_IC.x}</button></div>`;
+        })
+        .join('');
+    };
+    // While sending: each picture's mark (waiting, a ring with its percent, ✓, or ⚠ if it didn't make it), the bar for all.
+    const paintMarks = () => {
+      const up = feedbackSending && feedbackUp;
+      for (const el of tray.querySelectorAll('.fbk-tile')) {
+        const st = up && feedbackUp[el.dataset.ref];
+        let key = '', html = '';
+        if (up && !st) [key, html] = ['wait', `<span class="fe-wait">${esc(t('cloud.feedback.wait'))}</span>`];
+        else if (st && st.done === true) [key, html] = ['done', `<span class="fe-done">${FBK_IC.check}</span>`];
+        else if (st && st.done === false) [key, html] = ['fail', `<span class="fe-fail">${FBK_IC.warn}</span>`];
+        else if (st) {
+          const p = Math.min(99, Math.floor(((st.sent || 0) / Math.max(1, st.total || 1)) * 100));
+          [key, html] = [`r${p}`, fbkRing(p)];
+        }
+        const mark = el.querySelector('.fbk-mark');
+        if (mark.dataset.k !== key) {
+          mark.dataset.k = key;
+          mark.innerHTML = html;
+        }
+      }
+      if (!up || !feedbackFiles.length) return (bar.hidden = true);
+      const all = feedbackFiles.reduce((a, f) => a + (f.size || 0), 0) || 1;
+      let sent = 0, done = 0;
+      for (const f of feedbackFiles) {
+        const st = feedbackUp[f.ref];
+        if (!st) continue;
+        if (st.done !== undefined) {
+          sent += f.size || 0;
+          done++;
+        } else sent += Math.min(f.size || 0, st.sent || 0);
+      }
+      bar.hidden = false;
+      bar.style.setProperty('--p', String(Math.round((sent / all) * 100)));
+      status.className = 'pk-sel hk-status fbk-status wait';
+      status.innerHTML = withLinks('cloud.feedback.sendingN', { done: `<b>${done}</b>` }, { n: feedbackFiles.length });
+    };
     const update = () => {
       const n = box.value.length;
-      send.disabled = !box.value.trim();
+      send.disabled = !box.value.trim() || busy();
+      if (feedbackSending) return feedbackUp ? paintMarks() : say('wait', t('cloud.feedback.sending'));
+      bar.hidden = true;
       say(n >= FEEDBACK_MAX ? 'full' : '', n > FEEDBACK_MAX - 400 ? `${n} / ${FEEDBACK_MAX}` : '');
     };
+    // The bar under the box (add, the hint, the count), what's pressable, and the app's drop zone.
+    const refresh = () => {
+      const n = feedbackFiles.length, full = n >= FBK_FILES;
+      field.classList.toggle('has', n > 0);
+      win.classList.toggle('sending', feedbackSending);
+      add.disabled = busy() || full;
+      hint.innerHTML = full
+        ? esc(t('cloud.feedback.full'))
+        : !fbkApp
+          ? ''
+          : n && feedbackFiles.some((f) => f.kind === 'video')
+            ? esc(t('cloud.feedback.morePhotos', { count: FBK_FILES - n }))
+            : withLinks('cloud.feedback.hint', { key: `<kbd>${esc(MOD)}V</kbd>` });
+      count.className = `fbk-count${full ? ' full' : ''}`;
+      count.innerHTML = n ? withLinks('cloud.feedback.count', { n: `<b>${n}</b>` }) : esc(t('cloud.feedback.upTo'));
+      if (ql) {
+        const rm = root.querySelector('.fbk-ql .rm');
+        if (rm) rm.disabled = busy();
+      }
+      update();
+      zone();
+    };
+
+    // A video the app couldn't read (WebM): its length from the page's own player, through the same ref address.
+    const fillDur = (f) => {
+      const v = document.createElement('video');
+      v.preload = 'metadata';
+      v.muted = true;
+      const done = () => {
+        v.onloadedmetadata = v.onerror = null;
+        v.removeAttribute('src');
+        v.load();
+      };
+      v.onloadedmetadata = () => {
+        if (isFinite(v.duration) && v.duration > 0 && feedbackFiles.includes(f)) {
+          f.dur = v.duration;
+          if (!f.w && v.videoWidth) [f.w, f.h] = [v.videoWidth, v.videoHeight];
+          if (here() && !ql) paintTray();
+        }
+        done();
+      };
+      v.onerror = done;
+      v.src = fbkSrc(f.ref);
+    };
+    // The answer to a pick, a paste or a drop: the files in, and what wasn't added said under the box until the next one.
+    const took = (r) => {
+      // This window went while the app was looking: what it took goes to the one open now (files are the window's, not one
+      // drawing's), or is let go. Taken while a send is going (a page out of step): let go too, it isn't in that send.
+      const refsOf = () => (r && Array.isArray(r.files) ? r.files.map((f) => f.ref) : []);
+      if (!here()) {
+        if (modal === 'feedback' && feedbackHooks && feedbackHooks.added !== took) return feedbackHooks.added(r);
+        if (refsOf().length) askApp('fbkDrop', { refs: refsOf() });
+        return;
+      }
+      if (feedbackSending) {
+        if (refsOf().length) askApp('fbkDrop', { refs: refsOf() });
+        return refresh();
+      }
+      if (!r || r.busy) return refresh();
+      const files = Array.isArray(r.files) ? r.files : [];
+      const errs = r.error ? [r] : Array.isArray(r.errors) ? r.errors : [];
+      feedbackFiles = feedbackFiles.concat(files);
+      files.forEach((f) => fresh.add(f.ref));
+      notes = errs.map(fbkNote);
+      same = (notes.find((n) => n.same) || {}).ref || null;
+      if (files.length) tell(t('cloud.feedback.say.added', { count: files.length, name: files[0].name }));
+      paintTray();
+      paintNotes();
+      refresh();
+      files.filter((f) => f.kind === 'video' && !f.dur).forEach(fillDur);
+    };
+    const ask = async (type) => {
+      picking = true;
+      refresh();
+      try {
+        return await askApp(type, { have: feedbackFiles.map((f) => f.ref) });
+      } finally {
+        picking = false;
+      }
+    };
+    add.onclick = async () => {
+      if (busy()) return;
+      took(await ask('fbkPick'));
+    };
+    const remove = (ref, keys) => {
+      if (busy()) return -1;
+      const i = feedbackFiles.findIndex((f) => f.ref === ref);
+      if (i < 0) return -1;
+      const f = feedbackFiles[i];
+      feedbackFiles = feedbackFiles.filter((x) => x.ref !== ref);
+      askApp('fbkDrop', { refs: [ref] });
+      if (same === ref) same = null;
+      tell(t('cloud.feedback.say.removed', { name: f.name }));
+      paintTray();
+      refresh();
+      if (keys) (tray.querySelectorAll('.fbk-pic')[Math.min(i, feedbackFiles.length - 1)] || add).focus();
+      return i;
+    };
+    tray.onclick = (e) => {
+      const el = e.target.closest('.fbk-tile');
+      if (!el) return;
+      if (e.target.closest('.fe-x')) return remove(el.dataset.ref);
+      if (e.target.closest('.fbk-pic') && fbkApp && !feedbackSending) openQL(el.dataset.ref, e.detail === 0);
+    };
+    tray.onkeydown = (e) => {
+      const el = e.target.closest('.fbk-pic') && e.target.closest('.fbk-tile');
+      if (!el || (e.key !== 'Delete' && e.key !== 'Backspace')) return;
+      e.preventDefault();
+      remove(el.dataset.ref, true);
+    };
+    notesEl.onclick = (e) => {
+      const b = e.target.closest('.nx');
+      if (!b) return;
+      const [n] = notes.splice(Number(b.dataset.i), 1);
+      paintNotes();
+      if (n && n.same && same === n.ref) {
+        same = null;
+        paintTray();
+      }
+      (notesEl.querySelector('.nx') || box).focus();
+    };
+
+    // ---- the big view: Quick Look over the whole app; ← → go through the files, space, esc or done close it ----
+    const closeQL = (back = true) => {
+      if (!ql) return;
+      const ref = ql.ref;
+      ql = null;
+      removeEventListener('keydown', qlKeys, true);
+      root.querySelectorAll('.fbk-scrim, .fbk-ql').forEach((el) => el.remove());
+      if (!back) return;
+      const pic = [...tray.querySelectorAll('.fbk-tile')].find((el) => el.dataset.ref === ref);
+      (pic ? pic.querySelector('.fbk-pic') : box).focus();
+    };
+    const step = (d) => {
+      const n = feedbackFiles.length;
+      const i = feedbackFiles.findIndex((f) => f.ref === (ql && ql.ref));
+      if (n > 1 && i >= 0) openQL(feedbackFiles[(i + d + n) % n].ref, true);
+    };
+    const qlRemove = () => {
+      if (!ql || busy()) return;
+      const i = remove(ql.ref);
+      if (i < 0) return;
+      if (!feedbackFiles.length) return closeQL();
+      openQL(feedbackFiles[Math.min(i, feedbackFiles.length - 1)].ref, true);
+    };
+    function qlKeys(e) {
+      if (!ql || !here()) return removeEventListener('keydown', qlKeys, true);
+      const k = e.key;
+      const panel = root.querySelector('.fbk-ql');
+      const onButton = e.target instanceof Element && e.target.closest('.fbk-ql button:not(.done)');
+      const stop = () => {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      };
+      if (k === 'ArrowLeft' || k === 'ArrowRight') {
+        stop();
+        step(k === 'ArrowLeft' ? -1 : 1);
+      } else if (k === 'Escape' || ((k === ' ' || k === 'Enter') && !onButton)) {
+        stop();
+        closeQL();
+      } else if ((k === 'Delete' || k === 'Backspace') && !busy()) {
+        stop();
+        qlRemove();
+      } else if (k === 'Tab' && panel) {
+        // The focus stays in the big view while it's open.
+        const els = [...panel.querySelectorAll('button:not(:disabled), video')];
+        const at = els.indexOf(document.activeElement);
+        stop();
+        els[(at + (e.shiftKey ? -1 : 1) + els.length) % els.length]?.focus();
+      } else if (e.metaKey && k === 'Enter') stop();
+    }
+    function openQL(ref, key) {
+      const i = feedbackFiles.findIndex((f) => f.ref === ref);
+      if (i < 0) return;
+      const again = !!ql;
+      if (!again) addEventListener('keydown', qlKeys, true);
+      ql = { ref };
+      const f = feedbackFiles[i], n = feedbackFiles.length;
+      const meta = [`<b>${esc(fbkType(f))}</b>`, f.kind === 'video' && f.dur ? fbkDur(f.dur) : '', f.w && f.h ? `${f.w} × ${f.h}` : '', fbkSize(f.size)].filter(Boolean).join(' · ');
+      const media = f.kind === 'video'
+        ? `<video src="${esc(fbkSrc(f.ref))}"${f.thumb ? ` poster="${esc(f.thumb)}"` : ''} controls autoplay playsinline></video>`
+        : `<img src="${esc(fbkSrc(f.ref))}" alt="${esc(f.name)}">`;
+      root.querySelector('.fbk-ql')?.remove();
+      if (!root.querySelector('.fbk-scrim')) {
+        root.insertAdjacentHTML('beforeend', '<div class="fbk-scrim"></div>');
+        root.querySelector('.fbk-scrim').onclick = () => closeQL();
+      }
+      root.insertAdjacentHTML('beforeend', `<div class="fbk-ql${key || again ? ' key' : ''}" role="dialog" aria-modal="true" aria-label="${esc(f.name)}">
+        <header><span class="nm" title="${esc(f.name)}">${esc(f.name)}</span><span class="of">${esc(t('cloud.feedback.of', { i: i + 1, n }))}</span><span class="nav"><button type="button" class="prev" aria-label="${esc(t('cloud.feedback.prev'))}"${n < 2 ? ' disabled' : ''}>${FBK_IC.left}</button><button type="button" class="next" aria-label="${esc(t('cloud.feedback.next'))}"${n < 2 ? ' disabled' : ''}>${FBK_IC.right}</button></span></header>
+        <div class="view">${media}</div>
+        <footer><span class="meta">${meta} &nbsp; <kbd>${esc(t('cloud.feedback.keys'))}</kbd></span><button type="button" class="rm"${busy() ? ' disabled' : ''}>${FBK_IC.x}${esc(t('cloud.feedback.remove'))}</button><button type="button" class="done">${esc(t('cloud.feedback.done'))}</button></footer>
+      </div>`);
+      const panel = root.querySelector('.fbk-ql');
+      panel.querySelector('.prev').onclick = () => step(-1);
+      panel.querySelector('.next').onclick = () => step(1);
+      panel.querySelector('.rm').onclick = qlRemove;
+      panel.querySelector('.done').onclick = () => closeQL();
+      panel.querySelector('.done').focus();
+    }
+
+    feedbackHooks = {
+      // Files dragged over the dashboard (DashboardWebView): { n, room, video } while some of them can go, null after.
+      over(o) {
+        if (!o || !o.n || busy()) return (drop.hidden = true);
+        drop.querySelector('b').textContent = t('cloud.feedback.drop', { count: o.n });
+        drop.querySelector('span').textContent = t(o.video ? 'cloud.feedback.dropFitVideo' : 'cloud.feedback.dropFit', { count: o.room });
+        drop.hidden = false;
+      },
+      added: took,
+      progress: paintMarks,
+      // The app is looking at files dropped or pasted (⌘V is the app's: AppDelegate → FeedbackFiles.pasteKey): Send and Add wait.
+      taking: () => refresh(),
+      leave() {
+        closeQL(false);
+        drop.hidden = true;
+        zoneKey = '-';
+        askApp('fbkZone', { on: false });
+        feedbackHooks = null;
+      },
+    };
+
     box.value = feedbackDraft;
-    update();
+    paintTray();
+    paintNotes();
+    refresh();
+    feedbackRepaint = (msg) => {
+      paintTray();
+      refresh();
+      if (msg) say('bad', msg);
+    };
     box.addEventListener('input', () => {
       feedbackDraft = box.value;
       update();
     });
     const submit = async () => {
       const text = box.value.trim();
-      if (!text || send.disabled) return;
+      if (!text || send.disabled || busy()) return;
+      feedbackSending = true;
+      const files = feedbackFiles.length;
+      feedbackUp = files ? {} : null;
+      closeQL(false);
       send.disabled = true;
-      say('wait', t('cloud.feedback.sending'));
-      const r = await Social.feedback(text);
-      if (r.error) {
-        send.disabled = false;
-        if (r.error === 'feedback_banned') loadSanctions();
-        return say('bad', errorText(r.error, r.until));
+      refresh();
+      // Text only goes as it always did; with files the app sends the feedback, uploads each file and finishes it.
+      let r;
+      try {
+        r = files ? await askApp('fbkSend', { body: text, refs: feedbackFiles.map((f) => f.ref) }) : await Social.feedback(text);
+      } finally {
+        feedbackSending = false;
+        feedbackUp = null;
+      }
+      if (!r || r.error) {
+        if (r && r.error === 'feedback_banned') loadSanctions();
+        const msg = r ? (files ? fbkErr(r) : errorText(r.error, r.until)) : errorText();
+        // Said in the feedback window that's open now (this one, or one opened again while it was sending).
+        if (modal === 'feedback' && feedbackRepaint) feedbackRepaint(msg);
+        return;
       }
       feedbackDraft = '';
-      close();
-      toast(t('cloud.feedback.sent'));
+      feedbackFiles = [];
+      if (modal === 'feedback') close();
+      toast(t(r.failed ? 'cloud.feedback.sentSome' : 'cloud.feedback.sent'));
     };
     send.onclick = submit;
     box.addEventListener('keydown', (e) => {
@@ -921,6 +1330,29 @@ window.Cloud = (() => {
     };
     setTimeout(() => box.focus(), 60);
   }
+  // The app's side of the feedback window (FeedbackFiles.swift): the drop overlay, files dropped on it, each file's upload.
+  if (window.__radar) {
+    window.__radar.fbkOver = (o) => modal === 'feedback' && feedbackHooks && feedbackHooks.over(o);
+    window.__radar.fbkTaking = (on) => {
+      fbkTaking = !!on;
+      if (modal === 'feedback' && feedbackHooks) feedbackHooks.taking();
+    };
+    window.__radar.fbkAdded = (r) => {
+      fbkTaking = false;
+      if (modal === 'feedback' && feedbackHooks) return feedbackHooks.added(r);
+      if (r && Array.isArray(r.files) && r.files.length) askApp('fbkDrop', { refs: r.files.map((f) => f.ref) });
+    };
+    window.__radar.fbkProgress = (p) => {
+      if (!feedbackUp || !p || !p.ref) return;
+      const st = feedbackUp[p.ref] || (feedbackUp[p.ref] = {});
+      if (typeof p.done === 'boolean') st.done = p.done;
+      else if (st.done === undefined) Object.assign(st, { sent: Number(p.sent) || 0, total: Number(p.total) || 0 });
+      if (modal === 'feedback' && feedbackHooks) feedbackHooks.progress();
+    };
+  }
+  // The page loaded (again, ⌘R): the app lets go of the files a page before it held and stops taking drops. Its answer says it
+  // does more than pick.
+  askApp('fbkReset').then((r) => (fbkApp = !!(r && r.ok)));
 
   // ---------- restrictions and appeals ----------
   // A shield: the restriction window's title.
@@ -3984,6 +4416,7 @@ window.Cloud = (() => {
 
   function close() {
     if (!modal) return;
+    leaveFeedback();
     modal = null;
     tellModal(false);
     root.onmousedown = null;
