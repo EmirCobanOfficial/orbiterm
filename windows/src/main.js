@@ -2864,9 +2864,17 @@ function newFrame(place) {
     // Windows leaves the keys with the hidden window (unpinned first, nothing under it takes them): Ctrl+Shift+N, the
     // Ring's keys, anything typed next went nowhere. The dashboard takes them, as the window under a closed one does
     // on the Mac, when the one hidden had them and the dashboard shows.
-    if (hadKeys && dash && !dash.isDestroyed() && dash.isVisible() && !dash.isMinimized()) {
+    // With nothing of the app left on screen (the dashboard minimized or closed, no other terminal or chat window showing),
+    // the dashboard comes back and takes them: the app went out of sight and ran on in the background, as a hidden window
+    // has no taskbar button, and with the dashboard closed nothing was left to bring the window back from (the Mac keeps
+    // its Dock icon and menu bar). Only when the one hidden had the keys: Viktoria's close (mascotHideTerminal) parks them
+    // first and pulls nothing up.
+    const onScreen = (w) => !!w && !w.isDestroyed() && w.isVisible() && !w.isMinimized();
+    if (hadKeys && onScreen(dash)) {
       dash.focus();
       dashView.webContents.focus();
+    } else if (hadKeys && ![...frames].some((x) => x !== f && onScreen(x.win)) && ![...panels.chats.values()].some(onScreen)) {
+      showDashboard();
     }
     if (activeTerminalId && f.views.has(activeTerminalId)) {
       activeTerminalId = null;
