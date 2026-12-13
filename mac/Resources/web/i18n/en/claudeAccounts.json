@@ -58,7 +58,7 @@
   "otherAccount": "The other account",
   "err.needName": "Give the account a name.",
   "err.chatRunning": "A chat is running with this account. End it first.",
-  "err.default": "The default account can't be removed.",
+  "err.default": "Claude Code’s own account can’t be removed.",
   "err.folder": "Unexpected folder.",
   "err.noCli": "Claude Code's command-line tool (claude) wasn't found. Install it (in Windows PowerShell: irm https://claude.ai/install.ps1 | iex) or add the folder that holds claude.exe to PATH, then restart Orbiterm.",
   "limit.outUntil.week": "{label} is out of its weekly limit until {when}.",

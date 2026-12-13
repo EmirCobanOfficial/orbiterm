@@ -50,9 +50,9 @@ const sameJSON = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b))
  * the status line script into every account's settings (limits.js), only where the app may touch Claude Code's settings
  * (main.js: the app's usual profile; a staging profile's hook would chain into the installed app's and loop);
  * signIn(id): opens the terminal that runs `claude auth login` for an account; runningChats(id): how many chats run with an
- * account; onChange(): the accounts or their sign-ins changed.
+ * account; onChange(): the accounts or their sign-ins changed; settings: the app's settings store (where the picks are kept).
  */
-function createClaudeAccounts({ dataDir, claudeDir, limitsFile, names, installStatusLine, signIn, runningChats, onChange }) {
+function createClaudeAccounts({ dataDir, claudeDir, limitsFile, names, installStatusLine, signIn, runningChats, onChange, settings }) {
   const file = path.join(dataDir, 'claude-accounts.json');
   let cache = null; // { mtime, list, projects }
   const changed = () => {
@@ -110,16 +110,171 @@ function createClaudeAccounts({ dataDir, claudeDir, limitsFile, names, installSt
   const dirs = () => all().map((a) => ({ id: a.id, dir: a.dir || claudeDir }));
   const json = (a) => ({ id: a.id, label: a.label, initial: a.initial, hue: a.hue, email: a.email, orgId: a.orgId, orgName: a.orgName, plan: a.plan, isDefault: !a.dir });
 
-  function lastAccount(top) {
-    const { list, projects } = read();
-    const id = projects[top];
-    return id && list.some((a) => a.id === id) ? id : null;
+  // ----- the account new terminals start with -----
+  // The picks live in the app's own settings file (the same one as the other settings), not in claude-accounts.json: an older
+  // build rewrites that file without the keys it doesn't know. LAST_KEY: the account picked last anywhere; REPO_KEY:
+  // { repo or folder: id }, the account picked last in each.
+  const LAST_KEY = 'claudeAccountsLastPicked';
+  const REPO_KEY = 'claudeAccountsRepoPicks';
+  const store = settings || { get: () => undefined, set() {} };
+
+  /** The folder's repo, read from files only (a worktree goes with its repo's main folder), else the folder itself; null for
+   *  a path that isn't absolute or sits on a network share (looking one up hands its host the user's NTLM hash). */
+  function memoryKey(dir) {
+    if (typeof dir !== 'string' || !path.isAbsolute(dir) || /^[\\/]{2}/.test(dir)) return null;
+    const start = realOf(dir);
+    const home = [HOME, realOf(HOME)].map((p) => key(p));
+    const rd = (f) => {
+      try {
+        return fs.readFileSync(f, 'utf8');
+      } catch {
+        return null;
+      }
+    };
+    for (let d = start; path.dirname(d) !== d && !home.includes(key(d)); d = path.dirname(d)) {
+      let st;
+      try {
+        st = fs.statSync(path.join(d, '.git'));
+      } catch {
+        continue;
+      }
+      if (st.isDirectory()) return key(d);
+      const m = /gitdir:\s*(.+)/.exec(rd(path.join(d, '.git')) || '');
+      if (!m) break;
+      const gitdir = path.resolve(d, m[1].trim());
+      // A `.git` file (an unzipped download can carry one) pointing at a network share isn't followed: reading there would
+      // hand its host the user's NTLM hash. The folder is its own key then.
+      if (/^[\\/]{2}/.test(gitdir)) return key(d);
+      // A linked worktree: its git folder is <main>\.git\worktrees\<name>. The main folder through its links, as it is keyed
+      // from itself (git may have written it by a junction's or a subst drive's path).
+      const w = /^(.*)[\\/]\.git[\\/]worktrees[\\/][^\\/]+$/i.exec(gitdir);
+      if (w) return key(realOf(w[1]));
+      const common = rd(path.join(gitdir, 'commondir'));
+      if (common != null) {
+        const c = path.resolve(gitdir, common.trim());
+        const main = path.basename(c).toLowerCase() === '.git' ? path.dirname(c) : c;
+        return key(/^[\\/]{2}/.test(main) ? main : realOf(main));
+      }
+      return key(d);
+    }
+    return key(start);
   }
-  function remember(id, top) {
-    if (!multiple() || !top) return;
+
+  /** The picks per repo or folder. The first time, what earlier builds kept per repo (`projects` in the accounts file) comes
+   *  along, except the default account: they wrote down whatever the picker showed, so there it meant "nothing picked here",
+   *  and kept it would hold those repos on the default over the last pick. */
+  function repoPicks() {
+    const m = store.get(REPO_KEY);
+    if (isObj(m)) return m;
     const { list, projects } = read();
-    if (projects[top] === id || !list.some((a) => a.id === id)) return;
-    write(list, { ...projects, [top]: id });
+    const old = {};
+    for (const [top, id] of Object.entries(projects)) if (list.some((a) => a.id === id && a.dir)) old[key(top)] = id;
+    store.set(REPO_KEY, old);
+    return old;
+  }
+
+  /** The user picked this account for a terminal in `dir`: in the new-terminal picker, or by switching a terminal to it. New
+   *  terminals in that repo or folder start with it from now on, and so do new terminals anywhere without a pick of their own. */
+  function picked(id, dir) {
+    if (!multiple() || !account(id)) return;
+    if (store.get(LAST_KEY) !== id) store.set(LAST_KEY, id);
+    const k = memoryKey(dir);
+    if (k) {
+      const m = repoPicks();
+      // Kept small (the settings file is written whole on every change): past 200 folders, the one changed longest ago goes.
+      if (m[k] !== id) store.set(REPO_KEY, Object.fromEntries([...Object.entries(m).filter(([x]) => x !== k), [k, id]].slice(-200)));
+    }
+    // Picked on purpose: what Claude Code said about its sign-in before is asked again.
+    signedOut.delete(id);
+    askedAt.delete(id);
+  }
+
+  /** A removed account is no longer anyone's pick: one added later under the same name must not inherit it. */
+  function forgetPicks(id) {
+    if (store.get(LAST_KEY) === id) store.set(LAST_KEY, undefined);
+    const m = repoPicks();
+    if (Object.values(m).includes(id)) store.set(REPO_KEY, Object.fromEntries(Object.entries(m).filter(([, v]) => v !== id)));
+    signedOut.delete(id);
+    askedAt.delete(id);
+  }
+
+  /** The folder's own pick, then the last pick anywhere. */
+  const picksIn = (dir) => {
+    const k = dir ? memoryKey(dir) : null;
+    return [k ? repoPicks()[k] : null, store.get(LAST_KEY)].filter((id) => typeof id === 'string' && id);
+  };
+
+  // Accounts Claude Code itself said are signed out, in this run only, and when each was last asked; `checking`: a status
+  // still running (a second one never starts beside it, even if one never ends).
+  const signedOut = new Set();
+  const askedAt = new Map();
+  const checking = new Set();
+
+  /** The default account always; another while it is signed in, as far as is known without asking Claude Code. */
+  function usable(a) {
+    if (!a.dir) return true;
+    if (!a.email || !fs.existsSync(a.dir) || signedOut.has(a.id)) return false;
+    // A sign-out (`claude auth logout`, /logout) takes `oauthAccount` out of the folder's .claude.json: a file read, so the
+    // very next terminal already knows, before the check below has run. No token is read.
+    try {
+      return fs.readFileSync(path.join(a.dir, '.claude.json'), 'utf8').includes('"oauthAccount"');
+    } catch {
+      return true;
+    }
+  }
+
+  /** The account a new terminal, tab or split in `dir` starts with: the one picked last in its repo or folder, else the one
+   *  picked last anywhere, else the default one. A pick that can't be used any more (removed, signed out, its folder gone) is
+   *  passed over without a word. `dir` null: the rule for a folder without a pick (Settings' "default" tag). */
+  function forNewTerminal(dir) {
+    const list = all();
+    const fallback = list.find((a) => a.isDefault) || { ...placeholder(), isDefault: true };
+    if (list.length < 2) return fallback;
+    for (const id of picksIn(dir)) {
+      const a = list.find((x) => x.id === id);
+      if (a && usable(a)) return a;
+    }
+    return fallback;
+  }
+
+  /** Asks Claude Code whether an account is still signed in (`claude auth status`, a local command, off the main thread, given
+   *  up after 25 s): at most once a minute per account. A sign-in that is gone sends new terminals past it until it is back;
+   *  no answer changes nothing. The default account is never asked about. */
+  function check(id) {
+    const a = account(id);
+    if (!a || !a.dir) return;
+    const now = Date.now();
+    if (checking.has(id) || now - (askedAt.get(id) || 0) <= 60_000) return;
+    askedAt.set(id, now);
+    checking.add(id);
+    runClaude('auth status --json', a.dir, (_code, text) => {
+      checking.delete(id);
+      // The shell may print its own lines first: the JSON starts at the first brace.
+      const start = text.indexOf('{');
+      let j = null;
+      try {
+        j = start >= 0 ? JSON.parse(text.slice(start)) : null;
+      } catch {}
+      if (!isObj(j) || typeof j.loggedIn !== 'boolean') return;
+      if (j.loggedIn) signedOut.delete(id);
+      else signedOut.add(id);
+    });
+  }
+
+  /** What a new shell in `dir` is started with: the account's id, or null for the default one. Each use also asks, in the
+   *  background, whether the remembered accounts are still signed in, for the next terminals. */
+  function newTerminalAccount(dir) {
+    // One account: nothing to look up (no walk up the folders, no settings written, on every new terminal).
+    if (!multiple()) return null;
+    const a = forNewTerminal(dir);
+    for (const id of new Set(picksIn(dir))) check(id);
+    return a.dir ? a.id : null;
+  }
+
+  /** At launch: the account picked last, still signed in? */
+  function checkPicked() {
+    const id = store.get(LAST_KEY);
+    if (typeof id === 'string' && id) check(id);
   }
 
   // ----- the limits files (the status line script writes one per account) -----
@@ -295,6 +450,7 @@ function createClaudeAccounts({ dataDir, claudeDir, limitsFile, names, installSt
     // Out of the list first (nothing polls, hooks or syncs it any more); its folder goes once Claude Code has signed it out,
     // so the sign-out finds it and a later account with the same name can't start signed in to this one.
     write(list.filter((x) => x.id !== id), Object.fromEntries(Object.entries(projects).filter(([, v]) => v !== id)));
+    forgetPicks(id);
     // Its limits file goes only from the app's own folder: a staging profile reads the installed app's (main.js) and leaves
     // it be.
     const lim = path.resolve(path.dirname(limitsFile)) === path.resolve(dataDir) ? limitsPath(a) : null;
@@ -352,9 +508,16 @@ function createClaudeAccounts({ dataDir, claudeDir, limitsFile, names, installSt
       if (out.length < 200_000) out += d.toString('utf8');
     });
     const timer = setTimeout(() => {
-      try {
-        child.kill();
-      } catch {}
+      const kill = () => {
+        try {
+          child.kill();
+        } catch {}
+      };
+      // Ended already: its number may be another process's by now.
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      // On Windows the whole tree: PowerShell alone would leave the `claude` it started running, holding the output open.
+      if (WIN && child.pid) cp.execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, (err) => err && kill());
+      else kill();
     }, timeout);
     child.on('error', () => (clearTimeout(timer), end(-1, '')));
     child.on('close', (code) => (clearTimeout(timer), end(code == null ? -1 : code, out)));
@@ -384,6 +547,7 @@ function createClaudeAccounts({ dataDir, claudeDir, limitsFile, names, installSt
         if (typeof j.subscriptionType === 'string') x.plan = j.subscriptionType;
       });
       const now = account(id);
+      signedOut.delete(id);
       if (first && now && now.email) {
         copyUserServers(now);
         syncMcp();
@@ -512,11 +676,13 @@ function createClaudeAccounts({ dataDir, claudeDir, limitsFile, names, installSt
   /** The accounts with what they have left, for Settings and the popover: { accounts, multiple }. */
   function webJSON() {
     const list = all();
+    // The one new terminals start with where nothing else was picked (the pages put their "default" tag on it): always one.
+    const next = forNewTerminal(null).id;
     return {
       multiple: list.length > 1,
       accounts: list.map((a) => {
         const note = copyNote(a);
-        return { ...json(a), limits: limitsOf(a), signedIn: a.isDefault || !!a.email, ...(note ? { note } : {}) };
+        return { ...json(a), limits: limitsOf(a), signedIn: a.isDefault || !!a.email, forNew: a.id === next, ...(note ? { note } : {}) };
       }),
     };
   }
@@ -598,7 +764,7 @@ function createClaudeAccounts({ dataDir, claudeDir, limitsFile, names, installSt
   }
 
   return {
-    root: ROOT, file, all, multiple, account, defaultAccount, dirs, dirOf, json, lastAccount, remember, sha8, limitsPath, limits: limitsOf,
+    root: ROOT, file, all, multiple, account, defaultAccount, dirs, dirOf, json, picked, forNewTerminal, newTerminalAccount, checkPicked, sha8, limitsPath, limits: limitsOf,
     create, update, rename, remove, runClaude, refreshStatus, syncMcp, copyUserServers, webJSON, handle, state, validHue,
   };
 }

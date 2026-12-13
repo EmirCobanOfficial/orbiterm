@@ -40,6 +40,7 @@
   "add.btn.sub": "a second Claude subscription, like work and personal",
   "group.title": "claude accounts",
   "group.note": "Each terminal uses one account: you pick it from the button next to the project’s name. Orbiterm never switches by itself when a limit runs out.",
+  "group.note.last": "Each terminal uses one account: you pick it from the button next to the project’s name. The account you picked last is the default, and new terminals open with it, except in a project where you picked another one. Orbiterm never switches by itself when a limit runs out.",
   "err.generic": "That did not work.",
   "err.noName": "Give the account a name.",
   "menu.rename": "Rename…",

@@ -40,6 +40,7 @@
   "add.btn.sub": "ikinci bir Claude aboneliği, iş ve kişisel gibi",
   "group.title": "claude hesapları",
   "group.note": "Her terminal tek bir hesap kullanır: projenin adının yanındaki düğmeden seçersin. Limit dolunca Orbiterm kendiliğinden hesap değiştirmez.",
+  "group.note.last": "Her terminal tek bir hesap kullanır: projenin adının yanındaki düğmeden seçersin. En son seçtiğin hesap varsayılan olur, yeni terminaller onunla açılır; başka bir hesap seçtiğin projelerde o hesapla açılır. Limit dolunca Orbiterm kendiliğinden hesap değiştirmez.",
   "err.generic": "Olmadı.",
   "err.noName": "Hesaba bir ad ver.",
   "menu.rename": "Yeniden Adlandır…",

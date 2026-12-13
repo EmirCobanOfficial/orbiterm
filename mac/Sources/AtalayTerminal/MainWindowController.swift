@@ -1254,14 +1254,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func moveToWorktree(_ c: ChatWindowController? = nil) {
         guard let (chat, b) = c.flatMap({ c in c.hud.brief.map { (c, $0) } }) ?? movableChat(), let ai = WorktreeNudge.aiOf(b) else { return NSSound.beep() }
         let folder = Worktrees.info(of: b.cwd).map { ($0.top as NSString).lastPathComponent } ?? ""
-        // The sheet's account choice starts on the chat's own (two or more Claude accounts).
+        // The sheet's account choice starts on the chat's own (two or more Claude accounts), the default one by its id: with
+        // none given the sheet starts on the account new terminals start with.
+        let own = ai == "claude" && ClaudeAccounts.multiple ? (b.account.isEmpty ? ClaudeAccounts.defaultId : b.account) : nil
         overlay.showNewWorktree(from: b.cwd, ai: ai, moving: (window: chat.id, sid: b.id, tool: WorktreeNudge.name(b), folder: folder),
-                                account: b.account.isEmpty ? nil : b.account)
+                                account: own)
     }
 
     /// The worktree is made: the AI starts in it, in the usual place. The old chat is not touched; its strip says where the
     /// new one is and offers "Close this chat" (the usual confirmation). Nothing closes by itself.
     func finishMove(replacing id: String, sid: String, path: String, ai: String, account: String? = nil) {
+        // The sheet started on the chat's own account, and keeping it is no pick. Another one chosen there is, as in the
+        // picker (ClaudeAccounts.picked).
+        let own = chats[id]?.hud.brief.map { $0.account.isEmpty ? ClaudeAccounts.defaultId : $0.account }
+        if let account, account != own { ClaudeAccounts.picked(account, in: path) }
         newChat(in: path, ai: ai, account: account)
         guard let old = chats[id], let b = old.hud.brief, b.id == sid || old.sessionId == sid else { return }
         let w = Worktrees.info(of: path)
@@ -1623,8 +1629,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let answer = !buttons.indices.contains(r) ? "cancel" : moveFirst ? ["move", "copy", "cancel"][r] : ["copy", "cancel"][r]
         switch answer {
         case "move":
+            // Moved, not new: it goes on with the account it ran with there.
+            let own = b.account.isEmpty ? ClaudeAccounts.defaultId : b.account
             takeOver(pid: pid, then: { [weak self] in
-                         self?.makeChat(cwd: cwd, claudeArgs: resume, sessionId: sid, title: title)
+                         self?.makeChat(cwd: cwd, claudeArgs: resume, sessionId: sid, title: title, account: own)
                      },
                      failed: { [weak self] in
                          guard let self else { return }
@@ -1661,9 +1669,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// Opens a chat window and starts its shell (and Claude, with `claudeArgs`) in a pty the app opens itself, so the
-    /// window shows it at once.
+    /// window shows it at once. `account` nil (nobody chose one for it: the chats list, a shortcut, a chat opened again):
+    /// the Claude account last picked in that repo or folder, else the one picked last anywhere, so no new terminal has to
+    /// be switched by hand (ClaudeAccounts.forNewTerminal).
+    /// Another AI's own chat (Codex, Antigravity, Cursor) starts as it always did: no Claude account applies to it.
     private func makeChat(cwd: String, claudeArgs: [String]?, sessionId: String?, title: String, origin: ITermOrigin? = nil,
                           frame: NSRect? = nil, told: Bool = false, account: String? = nil) {
+        let otherAI = ["agy", "codex", "cursor-agent"].contains(claudeArgs?.first ?? "")
+        let account = account ?? (otherAI ? nil : ClaudeAccounts.newTerminalAccount(in: cwd))
         // A fresh name every time: a name made from the conversation would clash with an older session of it.
         let name = Detached.prefix + UUID().uuidString.lowercased()
         // The window opens at this size, so the shell (and Claude) start at it, not at a default they would redraw from.

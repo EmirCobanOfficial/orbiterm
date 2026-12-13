@@ -560,6 +560,9 @@ extension ChatWindowController {
     /// new one with the account's environment, resuming the chat (PtySession.restart); nothing is typed. The chat's history
     /// is shared between accounts (their `projects` is one folder), so the resumed chat is the same one. A plain terminal
     /// restarts in its folder, after a question if something runs in it.
+    /// Every switch is the user's own click (the menu, a note's button, a switch asked for when the reply ends): new
+    /// terminals in this repo or folder, and anywhere without a pick of their own, start with it from now on
+    /// (ClaudeAccounts.picked).
     func acctPerform(_ id: String, now: Bool, pane: ChatTerminalView? = nil) {
         guard let t = acctTarget(pane), let to = ClaudeAccounts.account(id), let pty = t.pty else { return NSSound.beep() }
         let inFront = t.tv === focusedTerminal
@@ -576,7 +579,6 @@ extension ChatWindowController {
             return hud.switching[a.id] != nil || runs ? (a.id, folder, -1) : nil
         }()
         if let chat {
-            if let top = Worktrees.info(of: chat.cwd)?.top { ClaudeAccounts.remember(to.id, inRepo: top) }
             // The same chat in the same pane: only this session's shell (and the Claude in it) ends, and a new one resumes it
             // with the account's environment. A restart already under way: nothing (one click at a time).
             let was = (pty.ai, pty.aiSeen)
@@ -586,6 +588,7 @@ extension ChatWindowController {
                 (pty.ai, pty.aiSeen) = was
                 return NSSound.beep()
             }
+            ClaudeAccounts.picked(to.id, in: chat.cwd)
             // "starting" until the new Claude is up, never ended; given up after 30 s (Claude didn't come back).
             hud.switching[chat.id] = chat.pid
             DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
@@ -606,7 +609,7 @@ extension ChatWindowController {
         // A plain terminal, or a chat that ended: restarted in its folder; asked first when something runs in it.
         let go = { [weak self] in
             pty.ai = nil
-            pty.restart(cwd: folder, claudeArgs: nil, account: to.id)
+            if pty.restart(cwd: folder, claudeArgs: nil, account: to.id) { ClaudeAccounts.picked(to.id, in: folder) }
             if inFront { self?.hud.acctNote = nil }
         }
         if paneRuns(t.tv), let window {

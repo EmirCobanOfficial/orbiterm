@@ -399,6 +399,8 @@ accounts = createClaudeAccounts({
   signIn: (id) => openSignInTerminal(id),
   runningChats: (id) => accountChatCount(id),
   onChange: () => accountsChanged(),
+  // Where the account picks for new terminals are kept (without it none would be).
+  settings,
 });
 const acctWin = createAcctWindow({ accounts, settings });
 setAccountDirs(() => accounts.all().filter((a) => a.dir).map((a) => a.dir));
@@ -2621,9 +2623,10 @@ function switchAccount(id, toId) {
   if (s) {
     acctWin.pending.delete(s.sessionId);
     acctWin.setWent(id, acctWin.wentNote(to, from.label, fills));
-    // The repo's next default in the pickers, as the Mac's acctPerform.
-    overlay.top(s.cwd || c.cwd).then((top) => top && accounts.remember(to.id, top), () => {});
   }
+  // Every switch is the user's own click: new terminals in this repo or folder, and anywhere without a pick of their own,
+  // start with it from now on (as the Mac's acctPerform).
+  accounts.picked(to.id, (s && s.cwd) || c.cwd);
   sendInfo(id, c);
   return true;
 }
@@ -2755,7 +2758,11 @@ const WINDOW_OPACITY = 0.9;
 // The Windows build (10.0.26100 is 26100): the terminals' ConPTY is the system's (host.cs, node-pty), and xterm.js needs to
 // know which it is (pages/terminal.js's windowsPty), as VS Code tells it.
 const WIN_BUILD = process.platform === 'win32' ? Number(os.release().split('.')[2]) || 0 : 0;
-function openChatWindow({ id = crypto.randomUUID(), cwd, claudeArgs, claude = !!claudeArgs, sessionId, title, show = true, into = null, account = null }) {
+function openChatWindow({ id = crypto.randomUUID(), cwd, claudeArgs, claude = !!claudeArgs, sessionId, title, show = true, into = null, account }) {
+  // `account` not given (a new window, tab or split, the chats list, a shortcut, a chat opened again): the Claude account last
+  // picked in that repo or folder, else the one picked last anywhere (accounts.newTerminalAccount). A restored terminal passes
+  // its own (null: the default one). Another AI's chat (Codex, Antigravity, Cursor) has no Claude account.
+  if (account === undefined) account = ['agy', 'codex', 'cursor-agent'].includes((claudeArgs || [])[0]) ? null : accounts.newTerminalAccount(cwd);
   // The terminal's own page, in a view: it moves between tabs, panes and windows with its session running on.
   const view = new WebContentsView({ webPreferences: webPrefs() });
   view.setBackgroundColor(themes.color('--code-bg'));
@@ -5868,11 +5875,12 @@ ipcMain.handle('atl:post', async (e, name, body) => {
           if (!asked) return true;
           // A shortcut's folder renamed since the page read it: the slot follows it, and the terminal opens there.
           const dir = await overlay.locate(asked);
-          // The Claude account picked in the picker's chip (two or more accounts): the shell starts with it, and the repo
-          // remembers it as the next default.
+          // The Claude account of the picker's chip (two or more accounts): the shell starts with it. The chip starts on the
+          // account this folder would get anyway, so leaving it is no pick; another one chosen there is, for this repo or
+          // folder and for new terminals anywhere without a pick of their own.
           const acct = typeof body.account === 'string' && accounts.account(body.account) ? body.account : null;
-          if (dir && acct) overlay.top(dir).then((top) => top && accounts.remember(acct, top), () => {});
-          if (dir) openChatWindow({ cwd: dir, claudeArgs: null, title: path.basename(dir), account: acct });
+          if (dir && acct && acct !== accounts.forNewTerminal(dir).id) accounts.picked(acct, dir);
+          if (dir) openChatWindow({ cwd: dir, claudeArgs: null, title: path.basename(dir), account: acct || undefined });
           // Gone (deleted, moved elsewhere): the user is told, as the Mac's "Folder not found" does, and the shortcut stays.
           // No parent window: the dashboard may be minimized while the Ring opened over a chat.
           else dialog.showMessageBox({ type: 'warning', message: tr('dialog.folderNotFound'), detail: tr('dialog.folderMoved', { path: tildify(asked) }), noLink: true });
@@ -6448,6 +6456,8 @@ app.whenReady().then(() => {
   // Another account's Claude config gets Orbiterm's MCP servers as the default's has them, and the status line script is
   // this build's (an older app sharing the folder may have swapped it).
   accounts.syncMcp();
+  // The account new terminals start with: still signed in? (Otherwise they start with the default one.)
+  accounts.checkPicked();
   ensureStatusLine();
   engine.start();
   // What was on stays on: the pipe opens again and the tray shows it (the Mac's McpHub.start).

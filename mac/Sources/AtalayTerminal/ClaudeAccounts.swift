@@ -25,6 +25,8 @@ struct ClaudeAccount: Equatable {
 
 /// The accounts file (`claude-accounts.json` in the app's data folder): `{accounts: [...], projects: {<repo top>: id}}`.
 /// No file means one default account and nothing visible anywhere (PLAN step 10). Readable from any thread.
+/// `projects` is what earlier builds kept (the account last used per repo). It is carried through as it is; this build
+/// reads it once, into its own picks (`repoPicks`), and keeps those in its defaults (`forNewTerminal`).
 enum ClaudeAccounts {
     static let root = HOME + "/.claude-accounts"
     static let hues = ["255, 176, 87", "224, 132, 156", "255, 122, 69", "233, 196, 106"]
@@ -120,20 +122,126 @@ enum ClaudeAccounts {
     /// Every account's folder, the default's first: where the engine looks for live sessions.
     static var dirs: [(id: String, dir: String)] { all.map { ($0.id, $0.dir ?? CLAUDE_DIR) } }
 
-    /// The account last used in a repo's top folder (the pickers' default), if it still exists.
-    static func lastAccount(inRepo top: String) -> String? {
-        let (list, projects) = read()
-        return projects[top].flatMap { id in list.contains { $0.id == id } ? id : nil }
+    // MARK: the account new terminals start with
+
+    /// Where the picks are kept: the app's own defaults, on this Mac only. Not the accounts file (a build from before this
+    /// rewrites that file without the keys it doesn't know, and the installed app and the staging build share it), and
+    /// never the Keychain. `pickedKey`: the account picked last anywhere; `repoKey`: `[repo or folder: id]`, the account
+    /// picked last in each.
+    private static let pickedKey = "claudeAccountsLastPicked"
+    private static let repoKey = "claudeAccountsRepoPicks"
+
+    /// What a folder's own pick is kept under: its repo's main folder (a worktree goes with its repo), else the folder.
+    private static func memoryKey(_ dir: String) -> String? {
+        guard dir.hasPrefix("/") else { return nil }
+        return Worktrees.info(of: dir)?.main ?? URL(fileURLWithPath: dir).resolvingSymlinksInPath().path
     }
 
-    static func remember(_ id: String, inRepo top: String) {
-        io.lock(); defer { io.unlock() }
-        guard multiple else { return }
+    /// The picks per repo or folder. The first time, what earlier builds kept per repo (`projects` in the accounts file)
+    /// comes along, except the default account: they wrote down whatever the picker showed, so there it meant "nothing
+    /// picked here", and kept it would hold those repos on the default over the last pick.
+    private static func repoPicks() -> [String: String] {
+        let d = UserDefaults.standard
+        if let m = d.dictionary(forKey: repoKey) as? [String: String] { return m }
         let (list, projects) = read()
-        guard projects[top] != id else { return }
-        var p = projects
-        p[top] = id
-        write(list, p)
+        let old = projects.filter { p in list.contains { $0.id == p.value && !$0.isDefault } }
+        d.set(old, forKey: repoKey)
+        return old
+    }
+
+    /// The user picked this account for a terminal in `dir`: in the new-terminal picker, in the worktree sheet, or by
+    /// switching a terminal to it (its title menu, a note's "Continue with…"). New terminals in that repo or folder start
+    /// with it from now on, and so do new terminals anywhere without a pick of their own.
+    static func picked(_ id: String, in dir: String?) {
+        guard multiple, account(id) != nil else { return }
+        let d = UserDefaults.standard
+        if d.string(forKey: pickedKey) != id { d.set(id, forKey: pickedKey) }
+        if let key = dir.flatMap(memoryKey) {
+            io.lock(); defer { io.unlock() }
+            var m = repoPicks()
+            if m[key] != id {
+                m[key] = id
+                d.set(m, forKey: repoKey)
+            }
+        }
+        // Picked on purpose: what Claude Code said about its sign-in before is asked again.
+        lock.withLock { signedOut.remove(id); askedAt[id] = nil }
+    }
+
+    /// A removed account is no longer anyone's pick: an account added later under the same name must not inherit it.
+    private static func forgetPicks(of id: String) {
+        io.lock(); defer { io.unlock() }
+        let d = UserDefaults.standard
+        if d.string(forKey: pickedKey) == id { d.removeObject(forKey: pickedKey) }
+        let m = repoPicks()
+        if m.values.contains(id) { d.set(m.filter { $0.value != id }, forKey: repoKey) }
+        lock.withLock { signedOut.remove(id); askedAt[id] = nil }
+    }
+
+    /// The account a new terminal, tab or split in `dir` starts with: the one picked last in its repo or folder, else the
+    /// one picked last anywhere, else the default one. A pick that can't be used any more (removed, signed out, its folder
+    /// gone) is passed over without a word. `dir` nil: the rule for a folder without a pick (Settings' "default" tag).
+    static func forNewTerminal(in dir: String?) -> ClaudeAccount {
+        let list = all
+        let fallback = list.first(where: \.isDefault) ?? placeholder()
+        guard list.count > 1 else { return fallback }
+        for id in picks(in: dir) {
+            if let a = list.first(where: { $0.id == id }), usable(a) { return a }
+        }
+        return fallback
+    }
+
+    /// The folder's own pick, then the last pick anywhere.
+    private static func picks(in dir: String?) -> [String] {
+        [dir.flatMap(memoryKey).flatMap { repoPicks()[$0] }, UserDefaults.standard.string(forKey: pickedKey)].compactMap { $0 }
+    }
+
+    /// The default account always; another while it is signed in, as far as is known without asking Claude Code.
+    private static func usable(_ a: ClaudeAccount) -> Bool {
+        if a.isDefault { return true }
+        guard !a.email.isEmpty, let dir = a.dir, FileManager.default.fileExists(atPath: dir),
+              !lock.withLock({ signedOut.contains(a.id) }) else { return false }
+        // A sign-out (`claude auth logout`, /logout) takes `oauthAccount` out of the folder's .claude.json: a file read,
+        // so the very next terminal already knows, before the check below has run. No token is read, no Keychain.
+        guard let data = FileManager.default.contents(atPath: dir + "/.claude.json") else { return true }
+        return data.range(of: Data("\"oauthAccount\"".utf8)) != nil
+    }
+
+    /// What a new shell in `dir` is started with (a session keeps it as PtySession.account): nil for the default account.
+    /// Each use also asks, in the background, whether the remembered accounts are still signed in, for the next terminals.
+    static func newTerminalAccount(in dir: String?) -> String? {
+        let a = forNewTerminal(in: dir)
+        for id in Set(picks(in: dir)) { check(id) }
+        return a.isDefault ? nil : a.id
+    }
+
+    /// Accounts Claude Code itself said are signed out, in this run only (written nowhere), and when each was last asked.
+    nonisolated(unsafe) private static var signedOut: Set<String> = []
+    nonisolated(unsafe) private static var askedAt: [String: Double] = [:]
+
+    /// At launch: the account picked last, still signed in?
+    static func checkPicked() {
+        if let id = UserDefaults.standard.string(forKey: pickedKey) { check(id) }
+    }
+
+    /// Asks Claude Code whether an account is still signed in (`claude auth status`, a local command, off the main thread,
+    /// given up after 25 s): at most once a minute per account. A sign-in that is gone sends new terminals past it until
+    /// it is back; no answer changes nothing. The default account is never asked about.
+    private static func check(_ id: String) {
+        guard let dir = account(id)?.dir else { return }
+        let now = Date().timeIntervalSince1970
+        let due = lock.withLock { () -> Bool in
+            guard now - (askedAt[id] ?? 0) > 60 else { return false }
+            askedAt[id] = now
+            return true
+        }
+        guard due else { return }
+        runClaude("auth status --json", dir: dir) { _, text in
+            // The shell may print its own lines first: the JSON starts at the first brace.
+            guard let start = text.firstIndex(of: "{"), let data = String(text[start...]).data(using: .utf8),
+                  let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let on = j["loggedIn"] as? Bool else { return }
+            lock.withLock { if on { signedOut.remove(id) } else { signedOut.insert(id) } }
+        }
     }
 
     // MARK: the limits files (the status line script writes one per account)
@@ -237,6 +345,7 @@ enum ClaudeAccounts {
         // Out of the list first (nothing polls, hooks or syncs it any more); its folder goes once Claude Code has signed it
         // out, so the sign-out finds it and a later account with the same name can't start signed in to this one.
         write(current.filter { $0.id != id }, saved.filter { $0.value != id })
+        forgetPicks(of: id)
         let limits = limitsPath(of: a)
         runClaude("auth logout", dir: dir) { _, _ in
             deleteFolder(dir)
@@ -317,6 +426,7 @@ enum ClaudeAccounts {
             guard let start = text.firstIndex(of: "{"), let data = String(text[start...]).data(using: .utf8),
                   let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
             guard j["loggedIn"] as? Bool != false else { return }
+            lock.withLock { _ = signedOut.remove(id) }
             let first = account(id)?.email.isEmpty == true
             update(id) { a in
                 if let e = j["email"] as? String { a.email = e }
@@ -423,11 +533,15 @@ enum ClaudeAccounts {
     /// The accounts with what they have left, for Settings and the popover: `{accounts: [...], multiple}`.
     static func webJSON() -> [String: Any] {
         let list = all
+        let next = forNewTerminal(in: nil).id
         return ["multiple": list.count > 1, "accounts": list.map { a -> [String: Any] in
             var d = a.json
             d["limits"] = limits(of: a) ?? NSNull()
             // Signed in once `claude auth status` has told an email (the default one is Claude Code's own, as it was).
             d["signedIn"] = a.isDefault || !a.email.isEmpty
+            // The one new terminals start with where nothing else was picked (the pages put their "default" tag on it):
+            // always exactly one.
+            d["forNew"] = a.id == next
             return d
         }]
     }

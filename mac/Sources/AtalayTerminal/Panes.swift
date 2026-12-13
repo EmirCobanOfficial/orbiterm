@@ -99,7 +99,9 @@ final class ExtraPane: NSObject, LocalProcessTerminalViewDelegate {
             try? terminal.setUseMetal(true)
         } else {
             let name = Detached.extraName(parent: parent ?? Detached.prefix + owner.id.lowercased(), kind: kind)
-            adopt(Sessions.start(name: name, cwd: cwd, claudeArgs: nil, fontSize: fontSize, size: size), fontSize: fontSize)
+            // A new tab or split is a new terminal: it starts with the same Claude account a new window there would.
+            adopt(Sessions.start(name: name, cwd: cwd, claudeArgs: nil, fontSize: fontSize, size: size,
+                                 account: ClaudeAccounts.newTerminalAccount(in: cwd)), fontSize: fontSize)
         }
     }
 
