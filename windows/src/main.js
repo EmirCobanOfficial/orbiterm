@@ -532,6 +532,7 @@ const chatlist = createChatList({
 const git = createGit({
   folders: () => [...engine.gitSessions(), ...engine.gitSources(), ...terminals.cwds()],
   written: () => engine.written(),
+  shellWritten: () => engine.shellWritten(),
   async confirm({ message, detail, buttons, destructive }) {
     const r = await dialog.showMessageBox(dash || undefined, {
       type: destructive ? 'warning' : 'question', message, detail, buttons: buttons || [tr('common.ok'), tr('common.cancel')], defaultId: 0, cancelId: (buttons || []).length - 1, noLink: true,

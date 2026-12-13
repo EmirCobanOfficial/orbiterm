@@ -29,9 +29,9 @@ final class GitBridge: NSObject, WKScriptMessageHandlerWithReply {
         let body = message.body as? [String: Any] ?? [:]
         if MainActor.assumeIsolated({ Self.native(body, message.webView, onMenuPick, replyHandler) }) { return }
         let terminals = MainActor.assumeIsolated { terminalFolders() }
-        engine.gitSources { sessions, written in
+        engine.gitSources { sessions, written, shell in
             Git.queue.async {
-                let answer = Git.answer(body, Git.Sources(sessions: sessions, written: written, terminals: terminals))
+                let answer = Git.answer(body, Git.Sources(sessions: sessions, written: written, shell: shell, terminals: terminals))
                 DispatchQueue.main.async { MainActor.assumeIsolated { replyHandler(answer, nil) } }
             }
         }
@@ -103,6 +103,8 @@ enum Git {
         let sessions: [GitSession]
         /// Files written today, with the sessions that wrote each.
         let written: [String: [String]]
+        /// Files shell commands wrote, deleted or moved today (`rm`, `mv`, redirects…), with the sessions that ran them.
+        let shell: [String: [String]]
         let terminals: [String]
     }
 
@@ -112,6 +114,8 @@ enum Git {
     private static var roots: [String: (root: String?, at: Double)] = [:]
     /// The page asks every few seconds; the repos are looked at again after two.
     private static var cache: (at: Double, repos: [[String: Any]]) = (0, [])
+    /// Repos listed today only through the AI's shell commands (Sources.shell): they stay once listed.
+    private static var shellShown = Set<String>()
     /// Folder -> the settings its reads run with (readGuards), asked again after ten seconds.
     private static var guards: [String: (args: [String], at: Double)] = [:]
 
@@ -300,6 +304,40 @@ enum Git {
 
     // MARK: the repos
 
+    /// `path` when it's a folder, else the nearest folder above it that still exists (a deleted file's folder may be gone
+    /// with it); nil when that's only the home folder or one above it: no git is run there for a file that isn't there.
+    private static func existing(_ path: String) -> String? {
+        var dir = path
+        var isDir: ObjCBool = false
+        while !(FileManager.default.fileExists(atPath: dir, isDirectory: &isDir) && isDir.boolValue) {
+            dir = (dir as NSString).deletingLastPathComponent
+            if dir.count <= 1 || aboveHome(dir) { return nil }
+        }
+        return dir
+    }
+
+    /// The folder of a file, or the nearest one above it that still exists.
+    private static func existingFolder(of file: String) -> String? {
+        existing((file as NSString).deletingLastPathComponent)
+    }
+
+    /// Whether a repo's root is the home folder or a folder above it: a dotfiles repo, no project.
+    private static func aboveHome(_ root: String) -> Bool {
+        root == "/" || homes.contains { $0 == root || $0.hasPrefix(root + "/") }
+    }
+
+    /// The repo a folder a shell command named is in: looked for as a `.git` in it or above it, below the home folder,
+    /// so git runs only in a repo's own folder (the command may have named any folder on the disk, and a dotfiles repo in
+    /// the home folder is no project).
+    private static func shellRepo(_ dir: String) -> String? {
+        var d = dir
+        while d.count > 1, !aboveHome(d) {
+            if FileManager.default.fileExists(atPath: d + "/.git") { return repoRoot(d).flatMap { aboveHome($0) ? nil : $0 } }
+            d = (d as NSString).deletingLastPathComponent
+        }
+        return nil
+    }
+
     /// The repo a folder is in.
     private static func repoRoot(_ dir: String) -> String? {
         let now = nowMs()
@@ -315,6 +353,7 @@ enum Git {
             root = r.isEmpty ? nil : r
         }
         lock.lock()
+        if roots.count > 2000 { roots.removeAll() }
         roots[dir] = (root, now)
         lock.unlock()
         return root
@@ -389,24 +428,51 @@ enum Git {
         }
         let byId = Dictionary(src.sessions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for (file, editors) in src.written {
-            guard let root = repoRoot((file as NSString).deletingLastPathComponent) else { continue }
+            guard let dir = existingFolder(of: file), let root = repoRoot(dir) else { continue }
+            // The repo is in even when no listed session wrote the file (Codex's apply_patch: Codex has no card here), as on Windows.
+            join(root, nil)
             for id in editors { if let S = byId[id] { join(root, S) } }
         }
         for dir in src.terminals {
             if let root = repoRoot(dir) { join(root, nil) }
         }
+        // Files and folders the AI's shell commands deleted, moved or wrote (`cp x ../other-repo/` names the repo's own
+        // folder; a deleted file's folder may be gone too: the nearest one that is left). A repo found only this way is in
+        // when it has changes, or had them today (a commit mustn't take it away before its push); the sessions that ran
+        // the commands join it either way, as the ones that wrote a file do.
+        var viaShell = Set<String>()
+        var folders: [String: [String]] = [:]
+        for (path, ids) in src.shell {
+            if let dir = existing(path) { folders[dir, default: []] += ids }
+        }
+        for (dir, ids) in folders {
+            guard let root = shellRepo(dir) else { continue }
+            if members[root] == nil { viaShell.insert(root) }
+            join(root, nil)
+            for id in ids { if let S = byId[id] { join(root, S) } }
+        }
+        let editors = src.written.merging(src.shell) { a, b in a + b.filter { !a.contains($0) } }
         var states = [[String: Any]?](repeating: nil, count: order.count)
         DispatchQueue.concurrentPerform(iterations: order.count) { k in
-            let s = state(order[k], members[order[k]] ?? [], src.written)
+            let s = state(order[k], members[order[k]] ?? [], editors)
             lock.lock()
             states[k] = s
             lock.unlock()
         }
+        let changed = { (r: [String: Any]) in (r["files"] as? [Any] ?? []).count }
+        lock.lock()
+        let shown = shellShown
+        lock.unlock()
+        let listed = states.compactMap { $0 }.filter { r in
+            let root = r["root"] as? String ?? ""
+            return !viaShell.contains(root) || changed(r) > 0 || shown.contains(root)
+        }
         // Repos with sessions working in them first, then by how much changed.
         let live = { (r: [String: Any]) in (r["sessions"] as? [[String: Any]] ?? []).filter { $0["live"] as? Bool == true }.count }
-        let changed = { (r: [String: Any]) in (r["files"] as? [Any] ?? []).count }
-        let repos = states.compactMap { $0 }.sorted { live($0) != live($1) ? live($0) > live($1) : changed($0) > changed($1) }
+        let repos = listed.sorted { live($0) != live($1) ? live($0) > live($1) : changed($0) > changed($1) }
         lock.lock()
+        // Only today's: tomorrow no command has named them yet.
+        shellShown = Set(repos.compactMap { $0["root"] as? String }).intersection(viaShell)
         cache = (nowMs(), repos)
         lock.unlock()
         return repos

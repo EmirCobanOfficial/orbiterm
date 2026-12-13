@@ -76,6 +76,8 @@ final class Session: Track {
 final class OtherAI: Track {
     let id: String, tool: String, pid: Int32
     var cwd = "", tty: String?, ppid: Int32 = 0
+    /// The folder Codex's latest turn runs in (its log's turn_context), which a patch's relative file names are from.
+    var codexCwd = ""
     var cpu = 0.0, mem = 0
     var busy = false, busyUntil = 0.0, statusSince = 0.0
     /// The status it shows (statusSince is since when: your.call's clock), its records' turn included, not only its CPU.
@@ -175,7 +177,7 @@ struct AgyLog {
     var mtime = 0.0, firstTs = 0.0, lastTs = 0.0, prompt = ""
     var plan: AgyPlan?
     var tools = 0, errors = 0, web = 0, tokIn = 0, tokOut = 0, tokCache = 0
-    var calls: [(key: String, p: Pending, file: String?)] = []
+    var calls: [(key: String, p: Pending, file: String?, command: String?)] = []
     var results: [(key: String, ok: Bool, ts: Double, d: Double?)] = []
     var usage: [(key: String, ts: Double, i: Int, o: Int, r: Int)] = []
 }
@@ -250,6 +252,9 @@ final class Globals {
     var shells: [[String: Any]] = []
     var ticker: [[String: Any]] = []
     var files: [String: FileHeat] = [:]
+    /// Files shell commands wrote, deleted or moved today (commandFiles), with the sessions that ran them: for Source
+    /// Control only, not the files panel.
+    var shellFiles: [String: [String]] = [:]
     var minutes: [Int: Minute] = [:]
     var byModel: [String: ModelAgg] = [:]
     /// Today's spend by project folder and model, for the spend ledger (Ledger.swift).
