@@ -311,7 +311,7 @@
     });
     el.querySelectorAll('.ac-cancel').forEach((b) => (b.onclick = () => act({ type: 'cancelSignIn', id: b.dataset.id })));
     el.querySelectorAll('.ac-again').forEach((b) => (b.onclick = () => ask({ type: 'signIn', id: b.dataset.id }, `.ac-again[data-id="${CSS.escape(b.dataset.id)}"]`)));
-    el.querySelectorAll('.ac-more').forEach((b) => (b.onclick = (e) => (e.stopPropagation(), moreMenu(el, b))));
+    el.querySelectorAll('.ac-more').forEach((b) => (b.onclick = (e) => (e.stopPropagation(), moreMenu(el, b, act))));
     if (q('.ac-rn')) {
       q('.ac-rn').focus();
       q('.ac-rn').select();
@@ -328,7 +328,8 @@
     }
   }
 
-  function moreMenu(el, btn) {
+  // `act` is bind's: the menu sends the colour and the removal through it.
+  function moreMenu(el, btn, act) {
     el.querySelector('.ac-menu')?.remove();
     const id = btn.dataset.id;
     const a = ACC.accounts.find((x) => x.id === id);
