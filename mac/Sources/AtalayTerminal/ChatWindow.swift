@@ -50,6 +50,8 @@ final class ChatHUD: ObservableObject {
     /// The env view (EnvView.swift) is over the terminal, and it holds changes not saved: the header's env button.
     @Published var envOpen = false
     @Published var envUnsaved = false
+    /// A friend changed the shared env of this window's folder and it was not looked at yet (EnvSync.hasUnseen): a dot on the env button.
+    @Published var envDot = false
     /// False while the window is hidden, so its clocks stop ticking.
     @Published var visible = false
     /// The dashboard's streamer mode (Streamer.swift): the header and the footer show made-up names.
@@ -389,7 +391,7 @@ private struct HUDRow: View {
                       help: hud.envOpen ? L("chat.help.envBack")
                           : L("chat.help.env")
                               + (hud.envUnsaved ? L("chat.help.envUnsaved") : ""),
-                      hex: ThemeStore.shared.hex("--amber"), badge: hud.envUnsaved, action: onToggleEnv)
+                      hex: ThemeStore.shared.hex("--amber"), badge: hud.envUnsaved || hud.envDot, action: onToggleEnv)
             }
             // With tabs, each chat tab carries its own star (PaneTabBar), and with split panes each pane's bar does; the
             // window's star is for a single chat.
@@ -1002,6 +1004,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate, LocalPro
     /// The speed reader (SpeedReader.swift): over one pane, one at a time per window.
     private var reader: SpeedReaderHostingView?
     private weak var readerPane: ChatTerminalView?
+    private var envShareSub: AnyCancellable?
 
     /// `claudeArgs` nil opens a plain terminal in `cwd`.
     init(cwd: String, claudeArgs: [String]?, sessionId: String?, title: String, fontSize: CGFloat, frame: NSRect,
@@ -1176,6 +1179,12 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate, LocalPro
             onToggleEnv: { [weak self] in self?.toggleEnv() }))
         let ticker = NSHostingView(rootView: ChatTickerView(hud: hud))
         glowing = [header, ticker, paneArea, tabBar]
+        // The env button's dot: a friend changed this folder's shared env since the env view was last opened.
+        envShareSub = EnvSync.shared.$rev.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            guard let self else { return }
+            let dot = !self.envShown && EnvSync.shared.hasUnseen(folder: self.currentFolder)
+            if self.hud.envDot != dot { self.hud.envDot = dot }
+        }
 
         for v in [container, beam] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -1861,6 +1870,9 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate, LocalPro
         return focusHistory.last { t in ts.contains { $0 === t } } ?? ts.first ?? terminal
     }
 
+    /// The folders of the panes of this window (the main terminal's and every extra one).
+    var openFolders: [String] { [(shellPid > 0 ? Proc.cwd(shellPid) : nil) ?? cwd] + extras.map { $0.currentFolder } }
+
     /// Where a new terminal "here" opens: the folder the shell of the pane in front is in now (it may have cd'd).
     var currentFolder: String {
         if let pane = extra(of: focusedTerminal) { return pane.currentFolder }
@@ -2486,6 +2498,8 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate, LocalPro
         envHost?.isHidden = false
         paneArea.isHidden = true
         hud.envOpen = true
+        hud.envDot = false
+        EnvSync.shared.viewOpened(folder: currentFolder)
         window?.makeFirstResponder(envHost)
         if let w = window {
             NSAccessibility.post(element: w, notification: .announcementRequested, userInfo: [.announcement: L("chat.env.announce"), .priority: NSAccessibilityPriorityLevel.low.rawValue])
@@ -2525,7 +2539,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate, LocalPro
         alert.addButton(withTitle: L("chat.dontSave"))
         alert.addButton(withTitle: L("common.cancel"))
         switch alert.runModal() {
-        case .alertFirstButtonReturn: return m.save()
+        case .alertFirstButtonReturn: return m.saveFlushed()
         case .alertSecondButtonReturn: return true
         default: return false
         }
@@ -2566,7 +2580,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate, LocalPro
         alert.addButton(withTitle: L("common.cancel"))
         alert.beginSheetModal(for: w) { r in
             MainActor.assumeIsolated {
-                if r == .alertFirstButtonReturn { if m.save() { then() } } else if r == .alertSecondButtonReturn { then() }
+                if r == .alertFirstButtonReturn { if m.saveFlushed() { then() } } else if r == .alertSecondButtonReturn { then() }
             }
         }
     }

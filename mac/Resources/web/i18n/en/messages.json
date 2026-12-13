@@ -229,5 +229,10 @@
   "danger.one": "1 process is using {top}% CPU",
   "danger.many": "{count} processes are burning the CPU, up to {top}%",
   "danger.ignore": "Ignore",
-  "danger.details": "Details"
+  "danger.details": "Details",
+  "envInvite.tag": "SHARED ENV",
+  "envInvite.text": "<em>{name}</em> wants to share the env of {title}",
+  "envInvite.counts": "{files} · {vars}",
+  "envInvite.decline": "Decline",
+  "envInvite.open": "Open"
 }

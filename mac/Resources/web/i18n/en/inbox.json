@@ -149,5 +149,17 @@
   "meta.read": "all read · {n} in all",
   "meta.allRead": "all read",
   "newCount": "{n} new",
-  "live": "New notification: {title}"
+  "live": "New notification: {title}",
+  "envInvite.title": "{name} wants to share env files: {title}",
+  "envInvite.prev": "Open it to choose where the files go.",
+  "envInvite.eyebrow": "Shared env",
+  "envInvite.heading": "<em>{name}</em> wants to share the env files of {title} with you",
+  "envInvite.text.two": "{files}, {vars}. Every change reaches both of you. When you open it you choose where the files go on this Mac.",
+  "envInvite.text.many": "{files}, {vars}. Every change reaches all of you. When you open it you choose where the files go on this Mac.",
+  "envInvite.text.two.win": "{files}, {vars}. Every change reaches both of you. When you open it you choose where the files go on this PC.",
+  "envInvite.text.many.win": "{files}, {vars}. Every change reaches all of you. When you open it you choose where the files go on this PC.",
+  "envInvite.stored": "Values are kept encrypted on Orbiterm's server, so your other computers get them too.",
+  "envInvite.open": "Open",
+  "envInvite.decline": "Decline",
+  "envInvite.signIn": "Sign in to accept"
 }

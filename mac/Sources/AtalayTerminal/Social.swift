@@ -49,6 +49,7 @@ final class Social {
     /// error comes until something is sent), so start a fresh one now instead of waiting out a backoff.
     func kick() {
         MainWindowController.shared?.notesNetBack()
+        EnvSync.shared.kick()
         delay = 2
         if let t = task {
             task = nil

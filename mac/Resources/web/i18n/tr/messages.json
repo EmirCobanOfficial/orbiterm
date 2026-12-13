@@ -229,5 +229,10 @@
   "danger.one": "1 işlem CPU'nun %{top} kadarını kullanıyor",
   "danger.many": "{count} işlem CPU'yu yakıyor, en çok %{top}",
   "danger.ignore": "Yoksay",
-  "danger.details": "Ayrıntılar"
+  "danger.details": "Ayrıntılar",
+  "envInvite.tag": "ORTAK ENV",
+  "envInvite.text": "<em>{name}</em>, {title} projesinin env'ini paylaşmak istiyor",
+  "envInvite.counts": "{files} · {vars}",
+  "envInvite.decline": "Reddet",
+  "envInvite.open": "Aç"
 }

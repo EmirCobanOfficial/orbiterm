@@ -824,6 +824,11 @@ function connect() {
   // The chats list (chats.js): the app's snapshot of it, and ⌘B folding its saved chats.
   window.__radar.chats = (d) => window.__chats?.update(d);
   window.__radar.chatsFold = (on) => window.__chats?.fold(on);
+  // The sidebar's "Ortak env'ler" row (chats.js): names and counts of the shares and invites, kept for a list drawn later.
+  window.__radar.envHub = (d) => {
+    window.__envHub = d;
+    window.__chats?.env?.(d);
+  };
   native({ type: 'ready' });
   // A reloaded page in streamer mode: the app's chats list and windows stay in it too.
   native({ type: 'streamer', on: Streamer.on });

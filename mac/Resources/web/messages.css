@@ -807,3 +807,50 @@ body.danger-on #msgbox { display: none; }
 /* what a [spoiler] covers never rides in a notice: a covered chip stands for it */
 .cm-spm { display: inline-block; width: 3.2em; height: 0.82em; margin: 0 1px; border-radius: 2px; background: var(--txt3); vertical-align: -0.06em; }
 .mb.peek.cmt:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+
+/* ===== a shared env's pictures (the bell and this corner card), drawn as the app's EnvKit draws them ===== */
+/* the project's tile: a molten squircle (or one of four ANSI pairs, from the share id); `.wait` dashed until it's yours */
+.env-pt { --s: 2.5rem; --pt: linear-gradient(155deg, var(--accent-pale), var(--accent-soft) 30%, var(--accent) 64%, color-mix(in oklab, var(--accent) 55%, var(--ink)));
+  position: relative; flex: none; display: grid; place-items: center; width: var(--s); height: var(--s); border-radius: calc(var(--s) * 0.3);
+  background: var(--pt); color: var(--ink); font: 820 calc(var(--s) * 0.46)/1 var(--font-sans); letter-spacing: -0.04em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), inset 0 -1px 0 rgba(0, 0, 0, 0.22), 0 0.375rem 1.25rem rgba(var(--accent-rgb), 0.26); }
+.env-pt.v1 { --pt: linear-gradient(155deg, color-mix(in oklab, var(--a11) 80%, white), var(--a3) 42%, color-mix(in oklab, var(--a3) 55%, var(--ink))); }
+.env-pt.v2 { --pt: linear-gradient(155deg, color-mix(in oklab, var(--a7) 80%, white), var(--a6) 46%, color-mix(in oklab, var(--a6) 55%, var(--ink))); }
+.env-pt.v3 { --pt: linear-gradient(155deg, color-mix(in oklab, var(--a13) 80%, white), var(--a5) 46%, color-mix(in oklab, var(--a5) 55%, var(--ink))); }
+.env-pt.v4 { --pt: linear-gradient(155deg, color-mix(in oklab, var(--a10) 80%, white), var(--a2) 46%, color-mix(in oklab, var(--a2) 55%, var(--ink))); }
+.env-pt.wait { background: transparent; color: var(--accent-soft); box-shadow: none; }
+.env-pt.wait::before { content: ""; position: absolute; inset: 0; border-radius: inherit; border: 1.5px dashed color-mix(in srgb, var(--accent-soft) 70%, transparent); }
+/* a person: their photo, else initials on their two ANSI colours */
+.env-av { --s: 2rem; --c1: var(--a11); --c2: var(--a3); position: relative; flex: none; display: grid; place-items: center; width: var(--s); height: var(--s); overflow: hidden; border-radius: 50%;
+  background: radial-gradient(120% 90% at 30% 20%, color-mix(in oklab, var(--c1) 85%, white), var(--c1) 45%, var(--c2));
+  color: var(--ink); font: 760 calc(var(--s) * 0.38)/1 var(--font-sans); letter-spacing: -0.02em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), inset 0 0 0 1px rgba(0, 0, 0, 0.16); }
+.env-av img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.env-ic { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+/* the corner card of an env invite: a quiet glass card, the sender with the project's tile on their corner, Reddet / Aç */
+.mb.peek.env { width: 23.5rem; padding: 0.875rem 0.875rem 0.875rem 1rem; border-radius: 1rem; font-family: var(--font-sans); background: rgba(var(--glass-top-rgb), 0.86);
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0.5rem rgba(var(--accent-rgb), 0.22); }
+.mb.peek.env::after { display: none; }
+.mb.peek.env.in { animation: mb-env-in 0.48s cubic-bezier(0.34, 1.36, 0.64, 1) both; }
+@keyframes mb-env-in { from { opacity: 0; transform: translateX(1.5rem) scale(0.98); } }
+.mb-env-top { display: flex; align-items: center; gap: 0.5rem; color: var(--accent-soft); font: 700 0.6875rem/1 var(--font-sans); letter-spacing: 0.1em; text-transform: uppercase; }
+.mb-env-top .env-ic { width: 0.875rem; height: 0.875rem; }
+.mb-env-top time { margin-left: auto; color: var(--txt3); font-weight: 500; letter-spacing: 0; text-transform: none; }
+.mb-env-top .mb-x { margin: -0.25rem -0.25rem -0.25rem 0; }
+.mb-env-body { display: grid; grid-template-columns: auto 1fr; gap: 0.875rem; align-items: center; margin-top: 0.75rem; }
+.mb-env-pic { position: relative; display: block; }
+.mb-env-pic .env-pt { position: absolute; right: -0.4rem; bottom: -0.3rem; box-shadow: 0 0 0 2px rgb(var(--glass-top-rgb)), inset 0 1px 0 rgba(255, 255, 255, 0.42); }
+.mb-env-body p { margin: 0; color: var(--txt); font-size: 0.875rem; line-height: 1.4; }
+.mb-env-body p em { color: var(--hi); font-style: normal; font-weight: 650; }
+.mb-env-body small { display: block; margin-top: 0.25rem; color: var(--txt3); font-size: 0.75rem; }
+.mb-env-btns { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.875rem; }
+.mb-env-btns button { height: 1.75rem; padding: 0 0.75rem; border: 0; border-radius: 999px; color: var(--txt); font: 600 0.75rem/1 var(--font-sans); cursor: pointer;
+  background: rgba(var(--glass-top-rgb), 0.55); box-shadow: inset 0 1px 0 rgba(255, 236, 214, 0.11), inset 0 0 0 1px rgba(var(--accent-rgb), 0.28); transition: background-color 0.12s, filter 0.12s; }
+.mb-env-btns button:hover { color: var(--hi); background: rgba(var(--glass-top-rgb), 0.85); }
+.mb-env-btns button.go { color: var(--ink); background: linear-gradient(180deg, var(--accent-soft), var(--accent));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), inset 0 -1px 0 rgba(0, 0, 0, 0.12), 0 0.25rem 0.75rem rgba(var(--accent-rgb), 0.32); }
+.mb-env-btns button.go:hover { filter: brightness(1.08); }
+.mb-env-btns button:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+.mb-env-btns button:disabled { opacity: 0.6; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .mb.peek.env.in { animation: mb-env-fade 0.2s ease-out both; } @keyframes mb-env-fade { from { opacity: 0; } } }

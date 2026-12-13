@@ -127,6 +127,22 @@ window.Social = (() => {
     });
   }
 
+  // Shared env: the invites waiting for you (the corner notice and the bell). `v1/env/shares` lists the shares you own, are in and are
+  // invited to (a page may read this list and nothing under it: no value can reach a page); live `env.*` events keep it up. Where the
+  // app can't share env yet (the Windows app, until its port: preload.js `__envSharing`) the invites aren't shown either.
+  const ENV_SHARING = window.__platform !== 'win32' || window.__envSharing === true;
+  let EI = []; // invites waiting: ShareView with pending: true
+  function loadEnvInvites() {
+    if (!ENV_SHARING) return Promise.resolve({ shares: [] });
+    return api('GET', 'v1/env/shares').then((r) => {
+      if (r && !r.error && Array.isArray(r.shares)) {
+        EI = r.shares.filter((n) => n.pending);
+        emit({ type: 'envInvites' });
+      }
+      return r;
+    });
+  }
+
   const friend = (id) => (S ? S.friends.find((f) => f.id === id) : null);
   // What this app can show, told to the API on every connect (POST v1/social/caps; the API's live.ts CAPS): friends' nudge and
   // fire buttons grey out with "needs to update" for an app that doesn't say it (an older one), so nobody spends ORB for nothing.
@@ -161,7 +177,7 @@ window.Social = (() => {
   function event(ev) {
     if (!ev || !ev.type) return;
     // (Re)connected: anything that happened while the line was down is in a fresh snapshot.
-    if (ev.type === 'hello') loadNotes(), loadNoteInvites(), loadOrb(), announceCaps();
+    if (ev.type === 'hello') loadNotes(), loadNoteInvites(), loadEnvInvites(), loadOrb(), announceCaps();
     // Your ORB changed (an earn, a grant, an attack's cost or refund) or the economy's numbers did: kept before anything else.
     if (ev.type === 'orb' && ev.orb) (O = { ...(O || {}), ...ev.orb }), (orbAt = Date.now());
     // The price or the rules changed (CONTRACT v3): /v1/orb/me and the friends list again.
@@ -192,6 +208,15 @@ window.Social = (() => {
           NI = drop(NI, ev.note.id);
           NS = [ev.note, ...(NS || []).filter((n) => n.id !== ev.note.id)];
         }
+        break;
+      case 'env.invite':
+        if (ENV_SHARING && ev.share && !EI.some((n) => n.id === ev.share.id)) EI.unshift(ev.share);
+        break;
+      case 'env.invite_gone':
+        EI = drop(EI, ev.id);
+        break;
+      case 'env.added':
+        if (ev.share) EI = drop(EI, ev.share.id);
         break;
       case 'note.removed':
       case 'note.unshared':
@@ -426,6 +451,9 @@ window.Social = (() => {
     sharing: SHARING,
     noteInvites: () => (SHARING ? NI : []),
     sharedNotes: () => NS || [],
+    envSharing: ENV_SHARING,
+    envInvites: () => (ENV_SHARING ? EI : []),
+    loadEnvInvites,
     loadNoteInvites,
     // Accept a shared note's invite: the answer has the note (`{ note }`); it is on every computer of the account.
     acceptNote: (id) =>

@@ -149,5 +149,17 @@
   "meta.read": "hepsi okundu · toplam {n}",
   "meta.allRead": "hepsi okundu",
   "newCount": "{n} yeni",
-  "live": "Yeni bildirim: {title}"
+  "live": "Yeni bildirim: {title}",
+  "envInvite.title": "{name} env paylaşmak istiyor: {title}",
+  "envInvite.prev": "Dosyaların nereye gideceğini seçmek için aç.",
+  "envInvite.eyebrow": "Ortak env",
+  "envInvite.heading": "<em>{name}</em>, {title} projesinin env dosyalarını seninle paylaşmak istiyor",
+  "envInvite.text.two": "{files}, {vars}. Her değişiklik ikinize de gelir. Açınca dosyaların bu Mac'te nereye gideceğini seçersin.",
+  "envInvite.text.many": "{files}, {vars}. Her değişiklik hepinize gelir. Açınca dosyaların bu Mac'te nereye gideceğini seçersin.",
+  "envInvite.text.two.win": "{files}, {vars}. Her değişiklik ikinize de gelir. Açınca dosyaların bu bilgisayarda nereye gideceğini seçersin.",
+  "envInvite.text.many.win": "{files}, {vars}. Her değişiklik hepinize gelir. Açınca dosyaların bu bilgisayarda nereye gideceğini seçersin.",
+  "envInvite.stored": "Değerler Orbiterm sunucusunda şifreli tutulur; diğer bilgisayarların da alır.",
+  "envInvite.open": "Aç",
+  "envInvite.decline": "Reddet",
+  "envInvite.signIn": "Kabul etmek için hesap aç"
 }

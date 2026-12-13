@@ -181,6 +181,35 @@ window.Messages = (() => {
     }, 190);
   }
 
+  // A shared env's pictures, drawn as the app draws them (EnvKit): the project's tile coloured from its share id, a person's face
+  // from theirs (the photo when there is one, else initials). FNV-1a over the id's UTF-8 bytes, as EnvKit.hash.
+  const envHash = (s) => {
+    let h = 2166136261;
+    for (const b of new TextEncoder().encode(String(s || ''))) h = Math.imul(h ^ b, 16777619) >>> 0;
+    return h;
+  };
+  const ENV_FACES = [[12, 3], [13, 5], [11, 3], [10, 2], [7, 6], [13, 9], [15, 7], [7, 12], [11, 6], [13, 14], [14, 12], [10, 3]];
+  const ENV_SHARE_SVG = '<svg class="env-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8.2" cy="12" r="3"/><path d="M11.2 12h8.3M16.6 12v2.6M19.5 12v3"/><path d="M4.2 7.3A9.2 9.2 0 0 1 18.6 5.4"/><path d="M18.9 2.6v3h-3"/><path d="M19.8 16.7A9.2 9.2 0 0 1 5.4 18.6"/><path d="M5.1 21.4v-3h3"/></svg>';
+  function envInvitePeek(p) {
+    const n = p.share, from = n.invitedBy || n.owner || {};
+    const f = from.id ? Social.friend(from.id) : null;
+    const pic = (f && f.avatar) || from.avatar;
+    const words = String(Social.handle(from) || '?').replace(/#\d+$/, '').trim().split(/\s+/).filter(Boolean);
+    const initials = (words.length > 1 ? words[0].charAt(0) + words[1].charAt(0) : (words[0] || '?').charAt(0)).toLocaleUpperCase(I18N.locale);
+    const [c1, c2] = ENV_FACES[envHash(from.id) % ENV_FACES.length];
+    const letter = (String(n.title || '').trim().charAt(0) || '?').toLocaleUpperCase(I18N.locale);
+    const counts = t('messages.envInvite.counts', { files: t('env.share.files', { count: (n.files || []).length }), vars: t('env.variables', { count: n.vars || 0 }) });
+    return (
+      `<div class="mb peek env in" role="group" aria-label="${esc(t('messages.envInvite.tag'))}">` +
+      `<div class="mb-env-top">${ENV_SHARE_SVG}<span>${esc(t('messages.envInvite.tag'))}</span>` +
+      `<time>${p.at ? esc(ago(p.at)) : ''}</time><button class="mb-x" data-act="close" title="${esc(t('messages.close'))}" aria-label="${esc(t('messages.close'))}">×</button></div>` +
+      `<div class="mb-env-body"><span class="mb-env-pic" aria-hidden="true"><span class="env-av" style="--s:2.75rem;--c1:var(--a${c1});--c2:var(--a${c2})">${pic ? `<img alt="" src="${esc(pic)}">` : esc(initials)}</span>` +
+      `<span class="env-pt v${envHash(n.id) % 5}" style="--s:1.375rem">${esc(letter)}</span></span>` +
+      `<div><p>${I18N.html('messages.envInvite.text', { name: Social.handle(from), title: n.title })}</p><small>${esc(counts)}</small></div></div>` +
+      `<div class="mb-env-btns"><button data-act="envDecline">${esc(t('messages.envInvite.decline'))}</button><button class="go" data-act="envOpen">${esc(t('messages.envInvite.open'))}</button></div></div>`
+    );
+  }
+
   function peekHTML(p) {
     // A message's notice also opens its chat (⤢), not only through the profile: easier on a touchpad.
     const head = (tag, person, at, expand) =>
@@ -203,6 +232,10 @@ window.Messages = (() => {
         head(t('messages.noteInvite.tag'), n.owner, p.at) +
         `<div class="mb-text">${I18N.html('messages.noteInvite.text', { name: Social.handle(n.owner), title: (window.notesSecrets ? window.notesSecrets.veil(n.title || '') : n.title) || t('messages.noteInvite.fallback') })}</div>` +
         `<div class="mb-actions"><button class="go" data-act="noteOpen">${esc(t('messages.accept'))}</button><button data-act="noteDecline">${esc(t('messages.decline'))}</button></div>`;
+    } else if (p.kind === 'envInvite') {
+      // A friend wants to share a project's env files with you (araştırma/ortak-env/mock, mock-04-invite-peek): Open (the app shows
+      // where the files would go; "Projeme ekle" there accepts) or decline.
+      return envInvitePeek(p);
     } else if (p.kind === 'nudge') {
       return nudgeHTML(p);
     } else if (p.kind === 'fired') {
@@ -436,6 +469,14 @@ window.Messages = (() => {
         return id && Social.openChat(id);
       }
       if (act === 'send') return replyFromPeek(notes.querySelector('textarea'));
+      if (act === 'envOpen' || act === 'envDecline') {
+        const id = peek.share.id;
+        el.disabled = true;
+        Sfx.play(act === 'envOpen' ? 'accept' : 'decline');
+        hidePeek();
+        // The app does the rest: it answers the API and, for Open, shows where the files go (never a value in a page).
+        return void post({ type: 'envInvite', act: act === 'envOpen' ? 'open' : 'decline', id });
+      }
       if (act === 'noteOpen' || act === 'noteDecline') {
         const note = peek.note;
         el.disabled = true;
@@ -1453,6 +1494,14 @@ window.Messages = (() => {
         return;
       case 'note.invite_gone':
         if (peek && peek.kind === 'noteInvite' && peek.note.id === ev.id) hidePeek();
+        return;
+      case 'env.invite':
+        if (!Social.envSharing || !ev.share || !ev.share.pending) return;
+        Sfx.play('request');
+        if (!Social.dnd()) showPeek({ kind: 'envInvite', share: ev.share, at: Date.now() });
+        return;
+      case 'env.invite_gone':
+        if (peek && peek.kind === 'envInvite' && peek.share.id === ev.id) hidePeek();
         return;
       case 'xp':
         return progress(ev);

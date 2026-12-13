@@ -148,7 +148,9 @@ const tr = require('./i18n').t;
 const tabdrag = require('./tabdrag');
 const { createLoopBreaker } = require('./windowloop');
 const { createEnvBridge } = require('./envbridge');
+const envview = require('./envview');
 const { createEnvNative } = require('./envnative');
+const envSync = require('./envsync');
 const { createGitShip } = require('./gitship');
 const { createWorktreeShip, menuLabel } = require('./worktreeship');
 const vendor = require('./vendor');
@@ -431,6 +433,8 @@ const discord = createDiscord({ settings, xp: () => cloud.json().xp, onChange: (
 // Each AI's whole tree as Clean Up's round last measured it (cleanup.js, the Mac's MemoryWatch.trees): pid -> { bytes,
 // top: [[name, bytes]] }, the card's `mem` and its tooltip.
 let memTrees = new Map();
+// The folders the AI chats ran in, newest first (what the shared env offers as places to add a project: envsync.js).
+let historyFolders = [];
 const engine = createEngine({
   claudeDir: path.join(os.homedir(), '.claude'),
   limitsFile,
@@ -494,6 +498,7 @@ const engine = createEngine({
   // The saved conversations, for the chats list.
   onHistory(items) {
     chatlist.setItems(items);
+    historyFolders = [...new Set(items.map((i) => i.cwd).filter(Boolean))];
     pushChats();
     // A name typed in the list may have given way to Claude's own /rename (chatlist.js).
     engine.namesChanged();
@@ -628,7 +633,10 @@ const cloud = createCloud({
     },
   },
   onUpdateRequired: () => updates?.on426?.(),
-  onNetBack: () => notesNetBack(),
+  onNetBack: () => {
+    notesNetBack();
+    envSync.kick();
+  },
   onChange(state) {
     pushCloud();
     if (state && state.xp) toNotices(`xp(${JSON.stringify(state.xp)})`);
@@ -639,6 +647,8 @@ const cloud = createCloud({
     toNotices(`event(${text})`);
     mascot.onSocial(text);
     for (const p of panels.chats.values()) runPanel(p, `window.__messages && __messages.event(${text})`);
+    // Shared env (envsync.js): its own events, and the line's hello, which makes it look at everything again.
+    envSync.handle(text);
   },
 });
 
@@ -2173,6 +2183,12 @@ async function dashExposed() {
   return seen / (N * N) > 0.4;
 }
 
+/** The shared env hub (envwindows.js), on an invite's id when a page asks for it: the id comes from a page, so it must be a UUID. */
+function openEnvHub(raw) {
+  const id = raw ? raw.toLowerCase() : null;
+  require('./envwindows').showHub({ select: id && envSync.isUUID(id) ? id : null, tab: 'people', invite: id && envSync.isUUID(id) ? id : null });
+}
+
 function handleRadar(msg) {
   switch (msg.type) {
     case 'attackSeen':
@@ -2203,7 +2219,16 @@ function handleRadar(msg) {
       cleanup.viewChanged(false);
       cleanup.pushPrefs();
       cleanup.pushMemory(true);
+      // The sidebar's "Ortak env'ler" row (chats.js), drawn from names and counts only.
+      envSync.feed.push(true);
       return true;
+    // A shared env's invite (inbox.js, the bell): Open accepts it and asks where the files go; decline says no (envsync.js invite).
+    case 'envInvite':
+      if (typeof msg.id === 'string' && ['open', 'decline'].includes(msg.act)) envSync.invite(msg.id, msg.act).catch(() => {});
+      return true;
+    // The sidebar's "Ortak env'ler" row, and an invite's "Open" that opens the hub on it (envwindows.js, the Mac's EnvHubWindow).
+    case 'envHub':
+      return openEnvHub(typeof msg.invite === 'string' ? msg.invite : null), true;
     // Clean Up (cleanup.js, web/cleanup.js): the view opened or closed, the list asked for, the run and what goes with
     // it, the line's ×, the settings, the log and Task Manager.
     case 'cleanupOpen':
@@ -2310,6 +2335,7 @@ function handleRadar(msg) {
     case 'streamer':
       if (streamer.set(msg.on === true)) {
         noteWindows.setStreamer(streamer.on);
+        envSync.streamerChanged();
         pushChats(true);
         pushChatInfos();
       }
@@ -4118,13 +4144,50 @@ const chatOf = (e) => !mascot.has(e.sender) && [...chats.entries()].find(([, c])
 // shell is when the view opens, termCwd), read and written by the app, named by the page only by their path below it.
 // Copies stay out of Clipboard History and saves keep a file's permissions through the env helper (envnative.js), built
 // in the app's own folder as Cursor's hook program is.
+const envNative = process.platform === 'win32' ? createEnvNative({ ownDir: path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'atalay-terminal') }) : null;
 createEnvBridge({
   ipcMain, chatOf, clipboard, streamer, tildify, home: os.homedir(),
   rootOf: ([id, c]) => termCwd(id, c),
   // The view opened or closed, or holds changes not saved: the window's bar over a split shows it on its env button.
   onState: ([, c]) => c.frame && c.frame.views.size > 1 && pushBar(c.frame),
-  native: process.platform === 'win32' ? createEnvNative({ ownDir: path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'atalay-terminal') }) : null,
+  native: envNative,
+  // The editor's page (web/env-editor.js, Monaco) is loaded from the web folder; the Share button (envview.js).
+  web: WEB,
+  onShare: (root) => envview.openShare(root),
 });
+// The shared env (envsync.js, the Mac's EnvSync.swift): the engine that keeps a project's env files the same for the friends it is
+// shared with. Its calls to the API go through cloud.js envCall; its pages (the hub, the share sheet, the env view) read its snapshot
+// over IPC. Only the app's own pages may (not Viktoria, a note window or the community feed).
+envSync.init({
+  call: (method, p, body) => cloud.envCall(method, p, body),
+  apiBase: API_BASE,
+  dataDir: app.getPath('userData'),
+  native: envNative,
+  streamer,
+  broad: notesProjects.broad,
+  // Every terminal's folder (the Mac's openFolders), and the folders the AI chats ran in, newest first (recentFolders).
+  openFolders: () => [...chats.entries()].map(([id, c]) => termCwd(id, c)).filter(Boolean),
+  recentFolders: (limit) => historyFolders.slice(0, limit),
+  pushDash: (js) => toDash(js),
+  alert: (text) => dialog.showMessageBox({ type: 'info', message: String(text), buttons: [tr('common.ok')] }).catch(() => {}),
+});
+// Only the pages that draw it: a terminal's page (its env view) and the shared env's own windows. Not the dashboard, the notices or
+// the chat panels, which show what other people wrote.
+const ENV_PAGES = new Set(['terminal.html', 'envhub.html', 'envshare.html', 'envinvite.html'].map((f) => path.join(__dirname, '..', 'pages', f).toLowerCase()));
+const envPage = (url) => {
+  try {
+    return ENV_PAGES.has(fileURLToPath(url).toLowerCase());
+  } catch {
+    return false;
+  }
+};
+envSync.registerIpc(ipcMain, {
+  allow: (e) => !!e.senderFrame && e.senderFrame === e.sender.mainFrame && ownPage(e.senderFrame.url) && envPage(e.senderFrame.url) && !mascot.has(e.sender) && !noteWindows.has(e.sender) && !feedPanel.has(e.sender),
+});
+// openEnv(folder), the Mac's MainWindowController.openEnv: the shared env's windows open a project's env screen through it.
+envview.init({ chats, termCwd, showChat, openChatWindow, send, dialog, tr });
+// The shared env's own windows (hub, share sheet, invite): the empty hub offers the folders worked in last.
+require('./envwindows').init({ recentFolders: (limit) => historyFolders.slice(0, limit) });
 
 // ---------- env changes not saved ----------
 // A terminal whose env view holds changes not saved asks first (Save, Don't Save, Cancel, in its window) before anything
@@ -5257,6 +5320,10 @@ function handleMessages(win, body) {
       showDashboard();
       toDash('openComments()');
       return true;
+    // A shared env's invite in the corner notice: the app answers the API and shows where the files go (envsync.js invite).
+    case 'envInvite':
+      if (typeof body.id === 'string' && ['open', 'decline'].includes(body.act)) envSync.invite(body.id, body.act).catch(() => {});
+      return true;
     // A shared note's invite was accepted in a notice: the dashboard in front, and that note opened in its window once it is
     // in (the Mac's MessagePanel.onOpenShared).
     case 'openShared':
@@ -6386,6 +6453,7 @@ app.whenReady().then(() => {
   // What was on stays on: the pipe opens again and the tray shows it (the Mac's McpHub.start).
   if (!PROBE) mcp.start();
   cloud.start();
+  if (!PROBE) envSync.start();
   runaways.start();
   // The corner's notices can cover the screen (a level-up): never during a development check.
   if (!PROBE) {
@@ -6429,6 +6497,7 @@ app.whenReady().then(() => {
   powerMonitor.on('resume', () => {
     cloud.woke();
     notesNetBack();
+    envSync.kick();
   });
   // Viktoria rests while the PC is locked or asleep (the Mac's display sleep), and lets go of the cursor at once.
   powerMonitor.on('lock-screen', () => mascot.setAsleep('lock', true));

@@ -923,6 +923,49 @@
     },
   };
 
+  // ---------- Ortak env'ler: the shared env hub's row (EnvHubView.swift) ----------
+  // Under the live cards, only while there is a share or an invite: "Ortak env'ler · 3", "1 davet" and who is waiting. The app
+  // sends names and counts only (EnvHubFeed), never a value; a click opens the hub.
+  const envRow = $('chats-env');
+  const envIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8.2" cy="12" r="3"/><path d="M11.2 12h8.3M16.6 12v2.6M19.5 12v3"/><path d="M4.2 7.3A9.2 9.2 0 0 1 18.6 5.4"/><path d="M18.9 2.6v3h-3"/><path d="M19.8 16.7A9.2 9.2 0 0 1 5.4 18.6"/><path d="M5.1 21.4v-3h3"/></svg>';
+  const envChev = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+  const renderEnv = (d) => {
+    if (!envRow) return;
+    const projects = Number(d && d.projects) || 0;
+    const invites = Number(d && d.invites) || 0;
+    if (!projects && !invites) {
+      envRow.hidden = true;
+      if (envRow.dataset.shown) envRow.dataset.shown = '0';
+      return;
+    }
+    const title = t('env.hub.title');
+    const inv = invites ? t('env.hub.count.invites', { count: invites }) : '';
+    const sub = invites
+      ? projects ? t('env.hub.side.waiting', { name: d.from || '' }) : [d.title, d.from].filter(Boolean).join(' · ')
+      : (Array.isArray(d.names) ? d.names : []).join(', ');
+    envRow.innerHTML = `<span class="ic">${envIcon}</span><span class="tx"><span class="l1"><b>${esc(title)}${projects ? ` <span class="n">· ${projects}</span>` : ''}</b>${inv ? `<span class="inv">${esc(inv)}</span>` : ''}</span>${sub ? `<small>${esc(sub)}</small>` : ''}</span>${envChev}`;
+    const list = [projects ? t('env.hub.count.projects', { count: projects }) : '', invites ? t('env.hub.side.ariaWaiting', { invites: inv }) : ''].filter(Boolean).join(', ');
+    envRow.setAttribute('aria-label', t('env.hub.side.aria', { list }));
+    envRow.hidden = false;
+    // It appears (it wasn't there a moment ago, not on the page's first draw): it slides in and its glow fades.
+    if (envRow.dataset.shown === '0' && !calm()) {
+      envRow.classList.remove('arrive');
+      void envRow.offsetWidth;
+      envRow.classList.add('arrive');
+    }
+    envRow.dataset.shown = '1';
+  };
+  if (envRow) {
+    envRow.addEventListener('click', () => {
+      try {
+        window.webkit.messageHandlers.radar.postMessage({ type: 'envHub' });
+      } catch {}
+    });
+    envRow.addEventListener('animationend', () => envRow.classList.remove('arrive'));
+  }
+  window.__chats.env = renderEnv;
+  if (window.__envHub) renderEnv(window.__envHub);
+
   // ---------- Viktoria (the roaming mascot): the folder strips she can stand on and tap ----------
   window.__mascotFold = (key) => {
     // ⌘B folded the list after she picked her strip: it's out of sight, she leaves it be.

@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
 
 const MAX_SIZE = 1 << 20;
@@ -217,8 +218,63 @@ class EnvError extends Error {
 // ignoreBOM: the decoder leaves a byte order mark in the text, so a second one (the first is taken off below and written
 // back with `bom`) is kept as the file has it.
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const decoder16 = new TextDecoder('utf-16le', { fatal: true, ignoreBOM: true });
 
-/** Reads at most 1 MB and a byte of a regular file; text only (no NUL in its first 8 KB, valid UTF-8). */
+// The id each file had right after this app wrote it (an atomic write makes a new file each time): EnvSync tells its own
+// save from a replacement by it.
+const wrote = new Map();
+function markWrote(realPath) {
+  try {
+    const st = fs.statSync(realPath, { bigint: true });
+    if (wrote.size > 500) wrote.clear();
+    if (st.ino) wrote.set(realPath, String(st.ino));
+  } catch {}
+  return mtimeOf(realPath);
+}
+
+/**
+ * A file's bytes as text: UTF-8 (a byte order mark noted as `bom: true`) or UTF-16 with a byte order mark (what PowerShell 5.1's
+ * `>` writes; `bom` is then 'u16le' or 'u16be', so the file is written back the way it came). Anything else must have no NUL
+ * in its first 8 KB and be valid UTF-8, or it is not text (notText).
+ */
+function decodeBytes(data) {
+  const le = data.length >= 2 && data[0] === 0xff && data[1] === 0xfe;
+  const be = data.length >= 2 && data[0] === 0xfe && data[1] === 0xff;
+  if (le || be) {
+    // UTF-32 LE starts with the same two bytes and then two NULs: not text for this app.
+    if (le && data.length >= 4 && data[2] === 0 && data[3] === 0) throw new EnvError('notText');
+    const body = data.subarray(2);
+    if (body.length % 2) throw new EnvError('notText');
+    let text;
+    try {
+      text = decoder16.decode(be ? Buffer.from(body).swap16() : body);
+    } catch {
+      throw new EnvError('notText');
+    }
+    return { text, bom: le ? 'u16le' : 'u16be' };
+  }
+  if (data.subarray(0, 8192).includes(0)) throw new EnvError('notText');
+  const bom = data.length >= 3 && data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf;
+  try {
+    return { text: decoder.decode(bom ? data.subarray(3) : data), bom };
+  } catch {
+    throw new EnvError('notText');
+  }
+}
+/** `bom` as the callers pass it (true, 'u16le', 'u16be'; anything else is no mark) and the text as the file's bytes. */
+function encodeText(text, bom) {
+  const s = String(text);
+  if (bom === 'u16le') return Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(s, 'utf16le')]);
+  if (bom === 'u16be') return Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(s, 'utf16le').swap16()]);
+  return Buffer.concat([bom === true ? Buffer.from([0xef, 0xbb, 0xbf]) : Buffer.alloc(0), Buffer.from(s, 'utf8')]);
+}
+/** The bytes the byte order mark takes (for a size check made before the text is encoded). */
+const bomBytes = (bom) => (bom === true ? 3 : bom === 'u16le' || bom === 'u16be' ? 2 : 0);
+const BOMS = new Set([true, 'u16le', 'u16be']);
+/** A `bom` from the page, as one of the accepted values or false. */
+const cleanBom = (b) => (BOMS.has(b) ? b : false);
+
+/** Reads at most 1 MB and a byte of a regular file; text only (see decodeBytes). */
 function readFile(realPath) {
   let fd;
   try {
@@ -227,9 +283,9 @@ function readFile(realPath) {
     throw new EnvError('failed');
   }
   try {
-    const st = fs.fstatSync(fd);
+    const st = fs.fstatSync(fd, { bigint: true });
     if (!st.isFile()) throw new EnvError('notAllowed');
-    if (st.size > MAX_SIZE) throw new EnvError('tooBig');
+    if (st.size > BigInt(MAX_SIZE)) throw new EnvError('tooBig');
     const buf = Buffer.alloc(MAX_SIZE + 1);
     let n = 0;
     for (;;) {
@@ -239,15 +295,10 @@ function readFile(realPath) {
       if (n > MAX_SIZE) throw new EnvError('tooBig');
     }
     const data = buf.subarray(0, n);
-    if (data.subarray(0, 8192).includes(0)) throw new EnvError('notText');
-    const bom = data.length >= 3 && data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf;
-    let text;
-    try {
-      text = decoder.decode(bom ? data.subarray(3) : data);
-    } catch {
-      throw new EnvError('notText');
-    }
-    return { text, bom, mtime: st.mtimeMs };
+    const { text, bom } = decodeBytes(data);
+    // `ino`: the file's id ('' when the system gives none); `ours`: it is the very file this app last wrote.
+    const ino = st.ino ? String(st.ino) : '';
+    return { text, bom, mtime: Number(st.mtimeNs) / 1e6, ino, ours: !!ino && wrote.get(realPath) === ino };
   } catch (e) {
     throw e instanceof EnvError ? e : new EnvError('failed');
   } finally {
@@ -269,6 +320,24 @@ async function read(rel, root) {
   return { linesJSON: json, crlf, bom: r.bom, mtime: r.mtime, hardLinked: info.nlink > 1, finalNewline: !r.text || r.text.endsWith('\n') };
 }
 
+/**
+ * A file's text for the env view's editor (Monaco, which parses nothing itself): { text, bom, mtime, hardLinked, crlf },
+ * `crlf` as the first line's own end (the Mac's EnvModel.load). The text is the file as it is, line ends and all.
+ */
+async function readText(rel, root) {
+  const info = check(rel, root);
+  if (!info || !folderStill(info.real)) throw new EnvError('notAllowed');
+  const r = readFile(info.real);
+  const { crlf } = await inWorker({ op: 'crlf', text: r.text }, PARSE_MS);
+  return { text: r.text, bom: r.bom, mtime: r.mtime, hardLinked: info.nlink > 1, crlf };
+}
+
+/** A text typed in the editor, as its lines (JSON, parsed on the worker as a file is). */
+async function parseText(text) {
+  const { json } = await inWorker({ op: 'parse', text }, PARSE_MS);
+  return JSON.parse(json);
+}
+
 /** When the file last changed; null when it is gone or not allowed any more. */
 function modified(rel, root) {
   const info = check(rel, root);
@@ -284,10 +353,31 @@ function modified(rel, root) {
  * it points at. A read-only or hard-linked file is refused, and so is one the account's permissions don't let it change
  * (denied, told apart from a file another program holds: busy). Resolves to the new mtime.
  */
+// The saves of each file, one at a time: the date check and the replace of one save can't run between those of another (the
+// helper's save is awaited, so an editor's save and a sync's write of the same file could both pass the check, and the later
+// one would win without a word). The Mac's writes all run on its main thread.
+const writing = new Map();
 async function write(text, bom, rel, root, base, native) {
   const info = check(rel, root);
   if (!info) throw new EnvError('notAllowed');
-  const data = Buffer.concat([bom ? Buffer.from([0xef, 0xbb, 0xbf]) : Buffer.alloc(0), Buffer.from(String(text), 'utf8')]);
+  const key = process.platform === 'win32' ? info.real.toLowerCase() : info.real;
+  const prev = writing.get(key) || Promise.resolve();
+  let release;
+  const mine = new Promise((r) => (release = r));
+  const turn = prev.then(() => mine);
+  writing.set(key, turn);
+  await prev;
+  try {
+    return await writeNow(text, bom, rel, root, base, native);
+  } finally {
+    release();
+    if (writing.get(key) === turn) writing.delete(key);
+  }
+}
+async function writeNow(text, bom, rel, root, base, native) {
+  const info = check(rel, root);
+  if (!info) throw new EnvError('notAllowed');
+  const data = encodeText(text, bom);
   if (data.length > MAX_SIZE) throw new EnvError('tooBig');
   let now;
   try {
@@ -317,7 +407,7 @@ async function write(text, bom, rel, root, base, native) {
   };
   still();
   const how = native ? await native.save(info.real, tmp, data, still) : null;
-  if (how === 'ok') return mtimeOf(info.real);
+  if (how === 'ok') return markWrote(info.real);
   if (how) {
     try { fs.unlinkSync(tmp); } catch {}
     throw new EnvError(['busy', 'denied'].includes(how) ? how : 'failed');
@@ -339,6 +429,8 @@ async function write(text, bom, rel, root, base, native) {
     still();
     fs.renameSync(tmp, info.real);
     done = true;
+    // The copy had the folder's access list: a file this app made keeps its owner-only one.
+    if (owned.has(info.real.toLowerCase())) ownerOnly(info.real);
   } catch (e) {
     if (e instanceof EnvError) throw e;
     // The permissions were tried above: a rename refused now is a program holding the file open (Windows refuses to
@@ -347,7 +439,7 @@ async function write(text, bom, rel, root, base, native) {
   } finally {
     if (!done) try { fs.unlinkSync(tmp); } catch {}
   }
-  return mtimeOf(info.real);
+  return markWrote(info.real);
 }
 function mtimeOf(p) {
   try {
@@ -623,6 +715,193 @@ function textOf(lines, crlf, finalNewline) {
   return out;
 }
 
+// ---------- what EnvSync (envsync.js, the Mac's EnvSync.swift) needs besides the editor's calls ----------
+/** The file as it is, for syncing: { text, bom, mtime, ino, ours }; throws an EnvError (notAllowed: not there, or not a file this
+ *  app may touch). Sync, like the Mac's. */
+function readRaw(rel, root) {
+  const info = check(rel, root);
+  if (!info || !folderStill(info.real)) throw new EnvError('notAllowed');
+  return readFile(info.real);
+}
+
+/** The file's id; null when it is gone or not allowed any more. */
+function inode(rel, root) {
+  const info = check(rel, root);
+  if (!info) return null;
+  try {
+    const st = fs.statSync(info.real, { bigint: true });
+    return st.ino ? String(st.ino) : '';
+  } catch {
+    return null;
+  }
+}
+
+/** What tells a file changed: "<mtime ns>-<size>-<id>"; null when it is gone or not allowed. */
+function signature(rel, root) {
+  const info = check(rel, root);
+  if (!info) return null;
+  try {
+    const st = fs.statSync(info.real, { bigint: true });
+    return `${st.mtimeNs}-${st.size}-${st.ino}`;
+  } catch {
+    return null;
+  }
+}
+
+/** A new, empty env file for sharing: the same name and place checks as `check`; the parent folder must exist already and be
+ *  no link (a missing folder is never made). `wx`: an existing name is not touched. */
+function create(rel, root) {
+  if (typeof rel !== 'string' || !rel || rel.length > 1024 || /[\\:*?"<>|\0]/.test(rel) || rel.startsWith('/')) throw new EnvError('notAllowed');
+  const parts = rel.split('/');
+  if (parts.some((p) => !p || p === '.' || p === '..' || /[. ]$/.test(p)) || kindOf(parts[parts.length - 1]) !== 'env') throw new EnvError('notAllowed');
+  const realRoot = real(root);
+  if (isShallow(realRoot) && parts.length > 1) throw new EnvError('notAllowed');
+  if (parts.length - 1 > MAX_DEPTH || parts.slice(0, -1).some(hiddenOrSkipped)) throw new EnvError('notAllowed');
+  const parent = parts.length === 1 ? realRoot : path.join(realRoot, ...parts.slice(0, -1));
+  let st;
+  try {
+    st = fs.lstatSync(parent);
+  } catch {
+    throw new EnvError('failed');
+  }
+  if (!st.isDirectory() || real(parent) !== parent) throw new EnvError('failed');
+  const file = path.join(parent, parts[parts.length - 1]);
+  try {
+    fs.closeSync(fs.openSync(file, 'wx', 0o600));
+  } catch {
+    throw new EnvError('failed');
+  }
+  // Only a file made just now (`wx`): an existing file's access list is never touched.
+  if (process.platform === 'win32') {
+    if (owned.size > 500) owned.clear();
+    owned.add(file.toLowerCase());
+    ownerOnly(file);
+  }
+}
+
+// ---------- owner-only files (Windows' 0600) ----------
+// A mode is ignored on Windows, so a new file takes its folder's access list. The Mac's 0600 (root can still read) is here: no
+// inherited entries, full control for the account, SYSTEM and Administrators only. Well-known SIDs, so any Windows language
+// works. Best effort: a failure never fails the write and never says a path or a value.
+const owned = new Set(); // files this app made (lower case), to harden again when the fallback save renames a copy over one
+let userSid;
+function sysExe(name) {
+  return path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', name);
+}
+function currentSid() {
+  if (userSid !== undefined) return userSid;
+  userSid = null;
+  try {
+    const out = execFileSync(sysExe('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true, timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const m = /"(S-1-5-[0-9-]+)"/.exec(out);
+    if (m) userSid = m[1];
+  } catch {}
+  return userSid;
+}
+/** Returns true when the access list was set; false otherwise (the file keeps the folder's). No-op off Windows. */
+function ownerOnly(file) {
+  if (process.platform !== 'win32') return false;
+  const sid = currentSid();
+  if (!sid) return false;
+  try {
+    execFileSync(sysExe('icacls.exe'), [file, '/inheritance:r', '/grant:r', `*${sid}:F`, '*S-1-5-18:F', '*S-1-5-32-544:F'], { windowsHide: true, timeout: 10_000, stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the API takes this path in a share (at most 5 parts, no hidden or skipped folder, an env name that is no template;
+ *  `.envrc` is not shared). */
+function canShare(rel) {
+  if (typeof rel !== 'string' || rel.length > 255) return false;
+  const parts = rel.split('/');
+  if (parts.length < 1 || parts.length > 5 || parts.some((p) => !p || p === '.' || p === '..' || [...p].length > 100 || p.includes('\\'))) return false;
+  if (kindOf(parts[parts.length - 1]) !== 'env') return false;
+  return !parts.slice(0, -1).some(hiddenOrSkipped);
+}
+
+/** A name as env files spell one (ASCII only). */
+const validKey = (s) => typeof s === 'string' && isKey(s);
+
+/** A line's value as a program reads it, for syncing: inside double quotes a `\"` is a `"` and a `\\` is a `\`; every other text
+ *  is as written (`value` is the raw text between the quotes, kept so a line that isn't changed is written back as it was). */
+function canonical(l) {
+  if (l.quote !== '"' || !String(l.value).includes('\\')) return l.value;
+  let out = '';
+  let escaped = false;
+  for (const c of l.value) {
+    if (escaped) {
+      if (c !== '"' && c !== '\\') out += '\\';
+      out += c;
+      escaped = false;
+    } else if (c === '\\') escaped = true;
+    else out += c;
+  }
+  if (escaped) out += '\\';
+  return out;
+}
+
+/** A value that can't stand bare after the `=`. */
+const needsQuotes = (v) => /[ \t#'"\n\r]/.test(v) || v.startsWith('`') || /^[ \t]/.test(v) || /[ \t]$/.test(v);
+/** `"` always gets a backslash; a `\` only when it comes before `"`, `\` or the end (any other `\x` already reads as written). */
+function escapeAll(s) {
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '"') out += '\\"';
+    else if (c === '\\') out += i + 1 === s.length || s[i + 1] === '"' || s[i + 1] === '\\' ? '\\\\' : c;
+    else out += c;
+  }
+  return out;
+}
+/** Whether a line written in style `q` (null: bare) is read back as exactly `v`, by this parser and by dotenv. */
+function holds(q, v) {
+  if (v.includes('\r')) return false;
+  const nl = v.includes('\n');
+  const dq = v.includes('"');
+  const sq = v.includes("'");
+  if (q === null) return !nl && !needsQuotes(v);
+  // A `\` right before the closing quote reads as an escaped quote to dotenv's pattern.
+  if (q === "'") return !sq && !v.endsWith('\\');
+  if (q === '"') {
+    if (dq || escapeAll(v) !== v) return false;
+    // A real line break and a `\n` sequence both read as a line break: no telling them apart.
+    return !(nl && (v.includes('\\n') || v.includes('\\r')));
+  }
+  return false;
+}
+
+/**
+ * Sets a line to a canonical value, in a style that holds it exactly as a program reads it (dotenv: single quotes are literal;
+ * double quotes expand `\n` and `\r` but never unescape `\"` or `\\`). The line's own style is kept when it holds the value; else
+ * plain, then single quotes, then double quotes. Real line breaks go only inside quotes; a bare CR never goes in. False, and the
+ * line left as it was, when no style holds the value: the caller raises a band instead of writing something else.
+ */
+function setValue(l, v, enabled) {
+  const nl = v.includes('\n');
+  // A switched-off value is written after `# `, which covers its first line only.
+  if (!enabled && (nl || v.includes('\r'))) return false;
+  const dq = v.includes('"');
+  const escSeq = v.includes('\\n') || v.includes('\\r');
+  const cands = [l.quote || null, null];
+  if (nl) cands.push("'", '"');
+  else if (escSeq && !dq) cands.push('"', "'");
+  else if (v.includes('\\') || dq) cands.push("'", '"');
+  else cands.push('"', "'");
+  const at = cands.findIndex((c) => holds(c, v));
+  if (at < 0) return false;
+  const q = cands[at];
+  l.quote = q;
+  l.value = q === '"' ? escapeAll(v) : v;
+  l.enabled = enabled;
+  l.changed = true;
+  return true;
+}
+
+/** A variable line made here (no raw text: written as `KEY=value`). */
+const newLine = (key) => ({ kind: 'pair', raw: '', key, value: '', enabled: true, export: false, quote: null, sep: '=', trailing: '', eol: '', changed: false });
+
 // ---------- the worker ----------
 // One worker thread, started at the first file and ended after 30 s with nothing to do; its code is this file's own text
 // run as a script (a path inside the app's asar archive can't start a worker). A job that takes too long ends it: the
@@ -678,12 +957,18 @@ function inWorker(job, ms) {
     w.postMessage({ id, job });
   });
 }
-/** A job, on the worker: 'lines' parses a text for the editor (the lines as JSON); 'count' counts each file's
+/** A job, on the worker: 'lines' parses a text for the editor (the lines as JSON), 'parse' the same without the secret marks,
+ *  'crlf' says how the first line ends; 'count' counts each file's
  *  switched-on variables, for 3 seconds at most (the rest stay null). */
 function work(job) {
   if (job.op === 'lines') {
     const { lines, crlf } = linesOf(job.text);
     return { json: JSON.stringify(lines), crlf };
+  }
+  if (job.op === 'parse') return { json: JSON.stringify(parse(job.text)) };
+  if (job.op === 'crlf') {
+    const first = parse(job.text)[0];
+    return { crlf: !!first && first.eol === '\r\n' };
   }
   if (job.op === 'count') {
     const until = Date.now() + COUNT_MS;
@@ -708,4 +993,7 @@ if (!isMainThread && workerData === WORKER) {
   });
 }
 
-module.exports = { discover, check, read, write, modified, parse, serialize, textOf, looksSecret, linesOf, kindOf, isKey, EnvError, MAX_SIZE };
+module.exports = {
+  discover, check, read, readText, parseText, write, modified, parse, serialize, textOf, looksSecret, linesOf, kindOf, isKey, EnvError, MAX_SIZE, bomBytes, cleanBom,
+  real, readRaw, inode, signature, create, canShare, validKey, canonical, setValue, newLine,
+};

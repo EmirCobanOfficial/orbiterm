@@ -908,7 +908,10 @@ final class CloudBridge: NSObject, WKScriptMessageHandlerWithReply {
         // v1/orb/me: your ORB and its last moves (the API's orb.ts; social.js loadOrb). v1/wrapped: the season's Wrapped,
         // read only, and POST v1/wrapped/watched (the story was started; the API's wrapped.ts; wrapped.js).
         // v1/me/sanctions and v1/appeals: the restriction screen and its appeal (cloud.js).
-        let routes = ["v1/me/status", "v1/me/activity", "v1/me/leaderboard", "v1/me/profile", "v1/me/avatar", "v1/feedback", "v1/orb/me", "v1/wrapped", "v1/wrapped/watched", "v1/me/sanctions"]
+        let routes = ["v1/me/status", "v1/me/activity", "v1/me/leaderboard", "v1/me/profile", "v1/me/avatar", "v1/feedback", "v1/orb/me", "v1/wrapped", "v1/wrapped/watched", "v1/me/sanctions",
+                      // The shared env's list, for the invites (social.js loadEnvInvites): this exact route and nothing under it, so no
+                      // env value can reach a page (EnvSync.swift makes every other v1/env call itself).
+                      "v1/env/shares"]
         let trees = ["v1/social", "v1/friends", "v1/messages", "v1/leaderboard", "v1/notifications", "v1/roadmap", "v1/account", "v1/auth",
                      // The Roadmap's Build board (the API's build.ts; roadmap.js loadBuild).
                      "v1/build",
@@ -959,7 +962,9 @@ final class CloudBridge: NSObject, WKScriptMessageHandlerWithReply {
                 // endpoints, and the profile's links and picture (profile.js); the page never reaches anything else
                 // with the token.
                 let path = body["path"] as? String ?? ""
-                guard Self.pageMayCall(path) else {
+                // The shared env's list can be read by a page, never written.
+                let method = (body["method"] as? String ?? "GET").uppercased()
+                guard Self.pageMayCall(path), !(path.lowercased().hasPrefix("v1/env") && method != "GET") else {
                     replyHandler(["error": "bad_path"], nil)
                     return
                 }

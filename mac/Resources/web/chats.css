@@ -257,3 +257,27 @@ html.on-mac.mac-full #top { padding-left: 10px; }
 .sl-fold.gone, .sl-fold.gone .nm { color: var(--dim); }
 /* a folder (its strip and its rows) is the mock's flat pair, one pixel apart */
 .sl-grp { display: flex; flex-direction: column; gap: 1px; }
+
+/* The shared env hub's row ("Ortak env'ler · 3", chats.js, EnvHubView.swift): between the live cards and the saved chats, only
+   while there is a share or an invite. A destination, in the fold bar's family: a ring icon, a word, a count. */
+.sl-env { position: relative; display: flex; align-items: center; gap: .7em; width: 100%; min-height: 3.4em; margin: .9em 0 .2em; padding: 0 .55em 0 .5em; border: 1px solid rgba(var(--accent-rgb), .42);
+  border-radius: .5em; background-color: rgb(var(--panel-rgb)); background-image: linear-gradient(90deg, rgba(var(--accent-rgb), .18), rgba(var(--accent-rgb), .04));
+  box-shadow: inset 0 1px 0 rgba(var(--accent-soft-rgb), .12); color: var(--txt); font: inherit; font-size: 1.1em; text-align: left; cursor: pointer;
+  transition: border-color .15s ease-out, background-color .15s ease-out, box-shadow .15s ease-out; }
+.sl-env[hidden] { display: none; }
+.sl-env:hover { border-color: var(--accent); background-image: linear-gradient(90deg, rgba(var(--accent-rgb), .3), rgba(var(--accent-rgb), .08)); box-shadow: inset 0 1px 0 rgba(var(--accent-soft-rgb), .2), 0 0 1.4em rgba(var(--accent-rgb), .28); }
+.sl-env .ic { display: grid; place-items: center; flex: none; width: 2.2em; height: 2.2em; border: 1px solid rgba(var(--accent-rgb), .75); border-radius: 50%; background: rgba(var(--accent-rgb), .18); color: var(--accent-pale); }
+.sl-env .ic svg { width: 1.2em; height: 1.2em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sl-env:hover .ic { background: var(--accent); color: var(--ink); }
+.sl-env .tx { display: flex; flex: 1; flex-direction: column; gap: .15em; min-width: 0; }
+.sl-env .tx .l1 { display: flex; align-items: center; gap: .5em; min-width: 0; }
+.sl-env .tx b { overflow: hidden; color: var(--accent-pale); font-weight: 700; font-size: 1.05em; white-space: nowrap; text-overflow: ellipsis; }
+.sl-env .tx b .n { color: var(--txt3); font-weight: 400; }
+.sl-env .tx small { overflow: hidden; color: var(--txt3); font-size: .9em; white-space: nowrap; text-overflow: ellipsis; }
+.sl-env .inv { display: inline-flex; flex: none; align-items: center; gap: .35em; height: 1.7em; margin-left: auto; padding: 0 .55em; border-radius: 1em; background: var(--accent); color: var(--ink); font-weight: 700; font-size: .85em; }
+.sl-env .inv::before { content: ""; width: .45em; height: .45em; border-radius: 50%; background: var(--ink); opacity: .7; }
+.sl-env .chev { flex: none; width: .9em; height: .9em; color: var(--txt3); fill: none; stroke: currentColor; stroke-width: 2; }
+.sl-env.arrive { animation: sl-env-in 1.4s cubic-bezier(.22, 1, .36, 1) both; }
+@keyframes sl-env-in { 0% { opacity: 0; transform: translateY(-.3em); box-shadow: 0 0 2.4em rgba(var(--accent-rgb), .7); } 30% { opacity: 1; transform: none; box-shadow: 0 0 2.4em rgba(var(--accent-rgb), .6); } }
+.sl-env:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .sl-env { transition: none; animation: none !important; } }

@@ -169,7 +169,11 @@ enum EnvFiles {
 
     // MARK: read and write
 
-    struct Content { let text: String; let bom: Bool; let mtime: Double }
+    /// `ino`: the file's inode; `ours`: it is the very file this app last wrote (an atomic write makes a new inode each time).
+    struct Content { let text: String; let bom: Bool; let mtime: Double; var ino: UInt64 = 0; var ours = false }
+
+    private static let wroteLock = NSLock()
+    nonisolated(unsafe) private static var wrote: [String: UInt64] = [:]
     enum Failure: Error { case notAllowed, notText, conflict, tooBig, readOnly, hardLinked, failed }
 
     static func read(_ rel: String, in root: String) throws -> Content {
@@ -198,11 +202,52 @@ enum EnvFiles {
         guard !data.prefix(8192).contains(0) else { throw Failure.notText }
         let bom = data.starts(with: [0xEF, 0xBB, 0xBF])
         guard let text = String(data: bom ? data.dropFirst(3) : data, encoding: .utf8) else { throw Failure.notText }
-        return Content(text: text, bom: bom, mtime: mtime(st))
+        wroteLock.lock()
+        let ours = wrote[realPath] == UInt64(st.st_ino)
+        wroteLock.unlock()
+        return Content(text: text, bom: bom, mtime: mtime(st), ino: UInt64(st.st_ino), ours: ours)
+    }
+
+    /// The file's inode; nil when it is gone or not allowed any more.
+    static func inode(_ rel: String, in root: String) -> UInt64? {
+        guard let info = check(rel, in: root) else { return nil }
+        var st = stat()
+        return stat(info.real, &st) == 0 ? UInt64(st.st_ino) : nil
     }
 
     /// When the file last changed; nil when it is gone or not allowed any more.
     static func modified(_ rel: String, in root: String) -> Double? { check(rel, in: root)?.mtime }
+
+    /// A new, empty env file for sharing (EnvSync): the same name and place checks as `check`; the parent folder must already
+    /// exist and be no link (a missing folder is never made). Mode 0600, `O_EXCL | O_NOFOLLOW`: an existing name is not touched.
+    static func create(_ rel: String, in root: String) throws {
+        let realRoot = real(root)
+        let parts = rel.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard !rel.isEmpty, !rel.hasPrefix("/"), !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }),
+              !rel.contains("\0"), kind(of: parts[parts.count - 1]) == .env else { throw Failure.notAllowed }
+        if (realRoot == real(NSHomeDirectory()) || realRoot == "/") && parts.count > 1 { throw Failure.notAllowed }
+        if parts.count - 1 > maxDepth { throw Failure.notAllowed }
+        for dir in parts.dropLast() where dir.hasPrefix(".") || skipped.contains(dir.lowercased()) { throw Failure.notAllowed }
+        let prefix = (realRoot == "/" ? "" : realRoot) + "/"
+        let parent = parts.count == 1 ? realRoot : prefix + parts.dropLast().joined(separator: "/")
+        var st = stat()
+        guard real(parent) == parent, stat(parent, &st) == 0, st.st_mode & S_IFMT == S_IFDIR else { throw Failure.failed }
+        let dfd = open(parent, O_RDONLY | O_DIRECTORY | noLinks)
+        guard dfd >= 0 else { throw Failure.failed }
+        defer { close(dfd) }
+        let fd = openat(dfd, parts[parts.count - 1], O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw Failure.failed }
+        close(fd)
+    }
+
+    /// Whether the API takes this path in a share (its path rule: at most 5 parts, no hidden or skipped folder, an env name that
+    /// is no template; `.envrc` is not shared).
+    static func canShare(_ rel: String) -> Bool {
+        let parts = rel.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard rel.count <= 255, (1...5).contains(parts.count), !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." || $0.count > 100 || $0.contains("\\") }),
+              kind(of: parts[parts.count - 1]) == .env else { return false }
+        return !parts.dropLast().contains { $0.hasPrefix(".") || skipped.contains($0.lowercased()) }
+    }
 
     /// Writes the file whole and atomically: a new file next to it (made through the folder's own descriptor, so a folder
     /// swapped for a link meanwhile changes nothing), the same permissions, owner, attributes and access list, fsynced, then
@@ -251,6 +296,10 @@ enum EnvFiles {
         done = true
         var st = stat()
         _ = fstatat(dfd, name, &st, AT_SYMLINK_NOFOLLOW)
+        wroteLock.lock()
+        if wrote.count > 500 { wrote.removeAll() }
+        wrote[info.real] = UInt64(st.st_ino)
+        wroteLock.unlock()
         return mtime(st)
     }
 
@@ -332,6 +381,9 @@ enum EnvFiles {
                 guard !unclosed.contains(q), let (inner, after, used) = quoted(q, first: String(rest.dropFirst()), raws: raws, from: i, budget: &budget, unclosed: &unclosed) else {
                     lines.append(plain(raw)); continue
                 }
+                // A commented line is one line: other programs read the lines under it as live ones, so a switched-off quote
+                // never takes them in (and never hides live variables under it).
+                if !enabled && used > 0 { lines.append(plain(raw)); continue }
                 let afterTrim = after.trimmingCharacters(in: .whitespaces)
                 guard afterTrim.isEmpty || afterTrim.hasPrefix("#") else { lines.append(plain(raw)); continue }
                 for k in 0..<used { raw += "\n" + raws[i + k].replacingOccurrences(of: "\r", with: "") }
@@ -405,14 +457,97 @@ enum EnvFiles {
         case .pair:
             var q = l.quote
             var v = l.value
-            if q == nil, v.contains(where: { " \t#'\"\n\r".contains($0) }) || v.hasPrefix(" ") { q = "\"" }
-            if q == "'" && v.contains("'") { q = "\"" }
+            if q == nil, needsQuotes(v) { q = "\"" }
+            if q == "'" && v.unicodeScalars.contains("'") { q = "\"" }
             if q == "\"" { v = escapeQuotes(v) }
             let body = (l.export ? "export " : "") + l.key + l.sep + (q.map { String($0) + v + String($0) } ?? v) + l.trailing
             return l.enabled ? body : "# " + body
         default:
             return l.raw
         }
+    }
+
+    /// A line's value as a program reads it, for syncing: inside double quotes a `\"` is a `"` and a `\\` is a `\`; every other
+    /// text is as written. (`Line.value` is the raw text between the quotes, kept so a line that isn't changed is written back as it was.)
+    static func canonical(_ l: Line) -> String {
+        guard l.quote == "\"", l.value.contains("\\") else { return l.value }
+        var out = "", escaped = false
+        for c in l.value {
+            if escaped {
+                if c != "\"" && c != "\\" { out.append("\\") }
+                out.append(c)
+                escaped = false
+            } else if c == "\\" { escaped = true } else { out.append(c) }
+        }
+        if escaped { out.append("\\") }
+        return out
+    }
+
+    /// Sets a line's value from a canonical one (what `canonical` gives back), in a style that holds the value exactly as a
+    /// program reads it (dotenv: single quotes are literal; double quotes expand `\n` and `\r` but never unescape `\"` or `\\`, so
+    /// a `"` or a doubled backslash can't live in them). The line's own style is kept when it holds the value; else plain, then
+    /// single quotes (a value with a `"` or a `\`), then double quotes. Real line breaks go only inside quotes; a bare CR
+    /// never goes in. Returns false, and leaves the line as it was, when no style holds the value (`'` and `"` together,
+    /// a CR ...): the caller raises a band instead of writing something else.
+    @discardableResult
+    static func setValue(_ l: inout Line, canonical v: String, enabled: Bool) -> Bool {
+        let sc = v.unicodeScalars
+        let nl = sc.contains("\n")
+        // A switched-off value is written after `# `, which covers its first line only: a real line break would put the rest on
+        // a live line of its own (dotenv reads it as a variable, `source` runs it). Never written; the caller raises a band.
+        if !enabled && (nl || sc.contains("\r")) { return false }
+        let dq = sc.contains("\"")
+        let escSeq = v.contains("\\n") || v.contains("\\r") // a backslash and an n: a PEM key, a JSON string
+        var cands: [Character?] = [l.quote, nil]
+        if nl { cands += ["'", "\""] }
+        else if escSeq && !dq { cands += ["\"", "'"] }
+        else if v.contains("\\") || dq { cands += ["'", "\""] }
+        else { cands += ["\"", "'"] }
+        guard let q = cands.first(where: { holds($0, v) }) else { return false }
+        l.quote = q
+        l.value = q == "\"" ? escapeAll(v) : v
+        l.enabled = enabled
+        l.changed = true
+        return true
+    }
+
+    /// Whether a line written in style `q` is read back as exactly `v`, by this parser and by dotenv.
+    private static func holds(_ q: Character?, _ v: String) -> Bool {
+        let sc = v.unicodeScalars
+        if sc.contains("\r") { return false }
+        let nl = sc.contains("\n"), dq = sc.contains("\""), sq = sc.contains("'")
+        switch q {
+        case nil:
+            return !nl && !needsQuotes(v)
+        case "'":
+            // A `\` right before the closing quote reads as an escaped quote to dotenv's pattern.
+            return !sq && !v.hasSuffix("\\")
+        case "\"":
+            if dq || escapeAll(v) != v { return false }
+            // A real line break and a `\n` sequence both read as a line break: no telling them apart.
+            return !(nl && (v.contains("\\n") || v.contains("\\r")))
+        default:
+            return false
+        }
+    }
+
+    /// A value that can't stand bare after the `=`.
+    private static func needsQuotes(_ v: String) -> Bool {
+        v.unicodeScalars.contains(where: { " \t#'\"\n\r".unicodeScalars.contains($0) }) || v.hasPrefix("`")
+            || v.unicodeScalars.first.map { $0 == " " || $0 == "\t" } == true || v.unicodeScalars.last.map { $0 == " " || $0 == "\t" } == true
+    }
+
+    /// `"` always gets a backslash; a `\` only when it comes before `"`, `\` or the end (any other `\x` already reads as written).
+    private static func escapeAll(_ s: String) -> String {
+        var out = ""
+        let cs = Array(s)
+        for (i, c) in cs.enumerated() {
+            if c == "\"" { out.append("\\\"") }
+            else if c == "\\" {
+                if i + 1 == cs.count || cs[i + 1] == "\"" || cs[i + 1] == "\\" { out.append("\\\\") } else { out.append(c) }
+            } else { out.append(c) }
+        }
+        return out
     }
 
     /// A `"` that a backslash doesn't protect gets one.

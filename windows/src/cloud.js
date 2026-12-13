@@ -32,7 +32,10 @@ const THEME = /^[a-z0-9-]{1,40}$/;
 // v1/me/profile and v1/me/avatar: Settings → PROFILE's links and picture (profile.js). v1/orb/me: your ORB (social.js loadOrb).
 // v1/wrapped: the season's Wrapped, read only, and POST v1/wrapped/watched (the API's wrapped.ts; wrapped.js), as the Mac's CloudBridge.
 // v1/me/sanctions and v1/appeals: the restriction screen and its appeal (cloud.js).
-const SOCIAL_ROUTES = ['v1/me/status', 'v1/me/activity', 'v1/me/leaderboard', 'v1/me/profile', 'v1/me/avatar', 'v1/feedback', 'v1/orb/me', 'v1/wrapped', 'v1/wrapped/watched', 'v1/me/sanctions'];
+const SOCIAL_ROUTES = ['v1/me/status', 'v1/me/activity', 'v1/me/leaderboard', 'v1/me/profile', 'v1/me/avatar', 'v1/feedback', 'v1/orb/me', 'v1/wrapped', 'v1/wrapped/watched', 'v1/me/sanctions',
+  // The shared env's list, for the invites (social.js loadEnvInvites): this exact route and nothing under it, so no env value can
+  // reach a page (envsync.js makes every other v1/env call itself, through envCall).
+  'v1/env/shares'];
 const SOCIAL_TREES = [
   'v1/social', 'v1/friends', 'v1/messages', 'v1/leaderboard', 'v1/notifications',
   'v1/roadmap',
@@ -77,6 +80,8 @@ const isPrivate = (p) => {
 // ("v1/account/signout#" would reach sign-out).
 const allowed = (p) =>
   !/[#;]/.test(p) && !p.includes('..') && !isPrivate(p) && (SOCIAL_ROUTES.includes(p) || SOCIAL_TREES.some((t) => under(p, t)));
+// The shared env's own calls (envsync.js), never a page's: its shares and what it needs to know who this account is.
+const ENV_CALLS = new RegExp(`^v1/(?:env/shares(?:/${ID}(?:/(?:changes|files|files/remove|restore|accept|log|members|members/${ID}|admins/${ID}))?)?|social(?:/profile/me)?|account)(?:\\?[A-Za-z0-9=&_.-]*)?$`);
 // The AI tools the API counts hours with for their badges (its badges.ts).
 const TOOLS = new Set(['claude', 'codex', 'gemini', 'antigravity', 'cursor']);
 
@@ -755,6 +760,13 @@ function createCloud(opts = {}) {
     }
   }
 
+  // The shared env's calls (envsync.js): one of ENV_CALLS, with the token; the API's JSON or { error } with its code.
+  async function envCall(method, p, body) {
+    p = String(p);
+    if (/[#;]/.test(p) || p.includes('..') || !ENV_CALLS.test(p)) return { error: 'bad_path' };
+    return social(String(method || 'GET'), p, body, true);
+  }
+
   // ---------- the shared notes' own calls (the Mac's Cloud.notesTicket and fileData, Attachments.swift) ----------
 
   // One of APP_CALLS: the API's JSON, or { error } with its code. Never a page's path (attachments.js and notessync.js build
@@ -1226,7 +1238,7 @@ function createCloud(opts = {}) {
   };
 
   // `social`: the pages' calls (the allow-list above), for a note window's page, which has no `cloud` handler (notewindow.js).
-  return { start, stop, kick, sleeping, woke, json, lastHello: () => lastHello, handle, api, social: (method, p, body) => (allowed(String(p)) ? social(String(method || 'GET'), String(p), body) : { error: 'bad_path' }), appCall, notesTicket, fileData };
+  return { start, stop, kick, sleeping, woke, json, lastHello: () => lastHello, handle, api, social: (method, p, body) => (allowed(String(p)) ? social(String(method || 'GET'), String(p), body) : { error: 'bad_path' }), appCall, envCall, notesTicket, fileData };
 }
 
 module.exports = { createCloud };

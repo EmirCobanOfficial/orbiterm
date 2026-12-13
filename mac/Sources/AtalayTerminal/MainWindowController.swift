@@ -16,6 +16,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let files = FilesBridge()
 
     private var chats: [String: ChatWindowController] = [:]
+
+    /// The folder of every terminal pane that is open now (the shared env offers these as places for a project's files).
+    func openFolders() -> [String] { chats.values.flatMap { $0.openFolders } }
     private var briefs: [String: SessionBrief] = [:]
     private var lastStatus: [String: String] = [:]
     private var lastWinOpen = ""
@@ -212,7 +215,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             MessagePanel.pushToChats(json)
             Mascot.shared.onSocialJSON(json)
             if json.contains(#""type":"xp""#) { Cloud.shared.apply(xpEvent: json) }
+            // Shared env (EnvSync.swift): its own events, and the line's hello, which makes it look at everything again.
+            if json.contains(#""type":"env."#) || json.contains(#""type":"hello""#) { EnvSync.shared.handle(json) }
         }
+        EnvSync.shared.start()
         // The "update available" notice was clicked: the dashboard in front, on its "what's new" screen.
         MessagePanel.onOpenUpdate = { [weak self] in
             self?.showDashboard()
@@ -311,11 +317,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             radar.push("runaways", runaways.json)
             // The chats list's panel draws once the page's script is up (this is its "ready").
             chatsReady()
+            // The sidebar's "Ortak env'ler" row (chats.js), drawn from names and counts only.
+            EnvHubFeed.shared.push(force: true)
             Cleanup.shared.viewChanged(open: false)
             Cleanup.shared.pushPrefs()
             MemoryWatch.shared.pushMemory(force: true)
         // Power save: the switch on the map, and Settings' "on by itself at low battery".
         // Clean Up (Cleanup.swift, web/cleanup.js): the view opened or closed, the list asked for, the run and what goes with it.
+        // A shared env's invite (inbox.js, the bell): Open accepts it and asks where the files go; decline says no (EnvSync.invite).
+        case "envInvite":
+            if let id = msg["id"] as? String, let act = msg["act"] as? String, ["open", "decline"].contains(act) { EnvSync.shared.invite(id, act) }
+        // The sidebar's "Ortak env'ler" row, and an invite's "Aç" that opens the hub on it (EnvHubView.swift).
+        case "envHub": EnvHubWindow.show(invite: msg["invite"] as? String)
         case "cleanupOpen": showCleanup()
         case "cleanupView": Cleanup.shared.viewChanged(open: msg["open"] as? Bool == true)
         case "cleanupList": Cleanup.shared.pushList(force: true)
@@ -356,6 +369,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         case "streamer":
             let on = msg["on"] as? Bool == true
             Streamer.on = on
+            EnvHistoryWindow.streamerChanged(on)
+            HistoryModel.streamerChanged(on)
             sidebar.streamer = on
             for c in chats.values { c.setStreamer(on) }
             NoteWindow.setStreamer(on)
@@ -1145,6 +1160,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         rejoinRiders()
         MessagePanel.pinAll()
         NoteWindow.pinAll()
+    }
+
+    /// The shared env hub's "Env'i aç": the env view of `folder`, in a window that is in it already, else in a new terminal there.
+    func openEnv(folder: String) {
+        let shown = chats.values.filter(\.isShown).map { ($0, $0.currentFolder) }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let hit = shown.first { EnvSync.cachedRootOf($0.1) == folder }?.0
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let c = hit {
+                    c.show()
+                    if !c.envShown { c.toggleEnv() }
+                    return
+                }
+                let before = Set(self.chats.keys)
+                self.newTerminal(in: folder)
+                guard let c = self.chats.values.first(where: { !before.contains($0.id) }) else { return }
+                DispatchQueue.main.async { if !c.envShown { c.toggleEnv() } }
+            }
+        }
     }
 
     /// A terminal in `cwd`, not a chat: a new conversation starts with `claude`, an earlier one in that folder

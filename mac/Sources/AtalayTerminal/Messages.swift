@@ -572,6 +572,9 @@ final class MessagePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         case "openShared":
             guard let id = body["id"] as? String, !id.isEmpty, id.count <= 64 else { return }
             Self.onOpenShared?(id)
+        // A shared env's invite in the corner notice: the app answers the API and shows where the files go (EnvSync.invite).
+        case "envInvite":
+            if let id = body["id"] as? String, let act = body["act"] as? String, ["open", "decline"].contains(act) { EnvSync.shared.invite(id, act) }
         case "openNotifications":
             Self.onOpenNotifications?()
         case "openComments":

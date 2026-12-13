@@ -37,12 +37,47 @@ if (handlers.claudeAccounts) {
       ),
   };
 }
+// The env view's editor (web/env-editor.js) is loaded into the terminal's own page (pages/env.js): its "envEditor" line is a
+// message to the page itself (pages/env.js listens for it); nothing of the file's text goes to the app this way.
+if (full) handlers.envEditor = { postMessage: (body) => window.postMessage({ __envEditor: body }, '*') };
 contextBridge.exposeInMainWorld('webkit', { messageHandlers: handlers });
 // The pages name the computer and the command key by it ("this PC", Ctrl+).
 contextBridge.exposeInMainWorld('__platform', process.platform);
 // This app shares notes (notessync.js): social.js shows the shared notes' invites, as on the Mac (the corner notice, the bell,
 // the notes board). Every page with the full set of handlers, as the notices and chat panels have their own social.js.
 if (full) contextBridge.exposeInMainWorld('__notesSharing', true);
+// This app shares env files (envsync.js): social.js shows the shared env's invites, as on the Mac (the corner notice, the bell).
+if (full) contextBridge.exposeInMainWorld('__envSharing', true);
+// The shared env's engine (envsync.js) for the pages that draw it (the hub, the share sheet, the env view): its state as JSON, its
+// actions by name (a list the main process checks), and its changes as they come. A page gets no value of any variable but its
+// own file's through it.
+if (full) {
+  contextBridge.exposeInMainWorld('orbEnv', {
+    snapshot: () => ipcRenderer.invoke('envsync:snapshot'),
+    call: (method, ...args) => ipcRenderer.invoke('envsync:call', String(method), args),
+    onChange: (cb) => {
+      const f = (_e, snap) => cb(snap);
+      ipcRenderer.on('envsync:changed', f);
+      // Hearing the changes starts with the main process knowing this page asked.
+      ipcRenderer.invoke('envsync:snapshot').catch(() => {});
+      return () => ipcRenderer.removeListener('envsync:changed', f);
+    },
+    // The shared env's own windows (envwindows.js): an operation by name, and what the main process pushes to them.
+    win: (op, ...args) => ipcRenderer.invoke('envwin:call', op, ...args),
+    onWin: (cb) => {
+      const f = (_e, ...a) => cb(...a);
+      ipcRenderer.on('envwin:push', f);
+      return () => ipcRenderer.removeListener('envwin:push', f);
+    },
+    // A sync wrote a file ({ root, path }: the share's root and the file's path below it): an open view of it reads it again.
+    onWritten: (cb) => {
+      const f = (_e, w) => cb(w);
+      ipcRenderer.on('envsync:written', f);
+      ipcRenderer.invoke('envsync:snapshot').catch(() => {});
+      return () => ipcRenderer.removeListener('envsync:written', f);
+    },
+  });
+}
 // The UI language's dictionaries (i18n.js, main.js's atl:boot) before the page's scripts, as window.__i18n. The pages beside the app's
 // code (windows/pages) don't sit in the web folder, so main.js hands them web/i18n.js's source to run here; the others load it by a tag.
 if (boot.i18n) {
