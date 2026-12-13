@@ -186,8 +186,10 @@ function showShare({ folder: given, root, title } = {}) {
     width: 50 * REM, height: 46.5 * REM, resizable: false, parent: parent && !owned.has(parent.webContents.id) ? parent : null,
   });
   shareWin = win;
+  // The id is read now: once the window has closed, its webContents is destroyed and reading it throws.
+  const wcId = win.webContents.id;
   win.once('closed', () => {
-    shareSessions.delete(win.webContents.id);
+    shareSessions.delete(wcId);
     if (shareWin === win) shareWin = null;
   });
   return win;
