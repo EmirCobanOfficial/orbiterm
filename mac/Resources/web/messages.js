@@ -24,7 +24,7 @@ window.Messages = (() => {
     const xp = p.xp || Social.friend(p.id)?.xp;
     // A nickname you gave them shows instead of their name, as on Steam; their own name#tag on hover.
     const nick = p.id && Social.nick(p.id);
-    return `${Social.dot(p.presence)}<span${nick ? ` title="${esc(Social.handle(p))}"` : ''}>${esc(nick || Social.handle(p))}</span>${Social.adminMark({ admin: p.admin ?? Social.friend(p.id)?.admin }, 'only')}${xp ? Xp.badge(xp.level) : ''}`;
+    return `${Social.dot(p.presence, p.afk)}<span${nick ? ` title="${esc(Social.handle(p))}"` : ''}>${esc(nick || Social.handle(p))}</span>${Social.adminMark({ admin: p.admin ?? Social.friend(p.id)?.admin }, 'only')}${xp ? Xp.badge(xp.level) : ''}`;
   };
   const PEEK_MS = 12_000;
   // The nudge (nudge.ts): its mark, a chat bubble with two buzz lines, and Reduce Motion (the page's CSS and the native shake
@@ -1631,11 +1631,11 @@ window.Messages = (() => {
       return { id, me: true, name: m.name, tag: m.tag, short: m.name, presence: m.status || 'online', avatar: you && you.avatar, xp: you && you.xp, admin: m.admin };
     }
     const f = Social.friend(id);
-    if (f) return { id, name: f.name, tag: f.tag, nick: f.nick, short: f.nick || f.name, presence: f.presence || 'offline', avatar: f.avatar, xp: f.xp, badge: f.badge, admin: f.admin };
+    if (f) return { id, name: f.name, tag: f.tag, nick: f.nick, short: f.nick || f.name, presence: f.presence || 'offline', afk: f.afk, avatar: f.avatar, xp: f.xp, badge: f.badge, admin: f.admin };
     const name = convs.get(id)?.name || t('messages.chat.them');
     return { id, gone: true, name, short: name.replace(/#\d+$/, ''), presence: 'offline' };
   }
-  const stateLabel = (p) => Social.PRESENCE[p.presence]?.label || p.presence;
+  const stateLabel = (p) => Social.presenceLabel(p.presence, p.afk);
   // Their picture (GitHub's, or one of their own), else their initial in their rank's colour, as on the friends list.
   const pic = (p, cls) =>
     `<span class="${cls}" style="--rc:${Xp.rank(p.xp ? p.xp.level : 1).color}">` +
@@ -1964,7 +1964,7 @@ window.Messages = (() => {
     const others = (Social.state()?.friends || []).filter((x) => !tabs.includes(x.id) && Social.unreadOf(x));
     const sw = others.length
       ? `<span class="mb-switch-t">${esc(t('messages.switch.label'))}</span>` +
-        others.map((x) => `<button data-act="switch" data-id="${esc(x.id)}">${Social.dot(x.presence)}${esc(x.nick || x.name)} <i class="cnt hot">${Social.unreadOf(x)}</i></button>`).join('')
+        others.map((x) => `<button data-act="switch" data-id="${esc(x.id)}">${Social.dot(x.presence, x.afk)}${esc(x.nick || x.name)} <i class="cnt hot">${Social.unreadOf(x)}</i></button>`).join('')
       : '';
     const switcher = q('.mb-switch');
     if (switcher.__html !== sw) switcher.innerHTML = switcher.__html = sw;
@@ -2017,7 +2017,7 @@ window.Messages = (() => {
       .map((id) => {
         const p = person(id);
         const f = Social.friend(id);
-        return `<button data-act="tabpick" data-tab="${esc(id)}">${Social.dot(p.presence)} ${esc(p.short)}${f && Social.unreadOf(f) ? ` <i class="cnt hot">${Social.unreadOf(f)}</i>` : ''}</button>`;
+        return `<button data-act="tabpick" data-tab="${esc(id)}">${Social.dot(p.presence, p.afk)} ${esc(p.short)}${f && Social.unreadOf(f) ? ` <i class="cnt hot">${Social.unreadOf(f)}</i>` : ''}</button>`;
       })
       .join('');
     placeMenu(menu, btn.getBoundingClientRect().left, btn.getBoundingClientRect().bottom + 2);

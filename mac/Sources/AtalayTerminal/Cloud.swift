@@ -759,7 +759,9 @@ final class Cloud {
     func liveURL(ticket: String) -> URL {
         var c = URLComponents(url: base.appendingPathComponent("v1/live"), resolvingAgainstBaseURL: false)!
         c.scheme = base.scheme == "https" ? "wss" : "ws"
-        c.queryItems = [URLQueryItem(name: "ticket", value: ticket)]
+        // `hb`: this app says whether its user is away at once and again every 25 s (Social.ping), so the API takes it as
+        // away until it has and lets the line go when it falls quiet.
+        c.queryItems = [URLQueryItem(name: "ticket", value: ticket), URLQueryItem(name: "hb", value: "1")]
         return c.url!
     }
 

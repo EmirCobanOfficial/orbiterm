@@ -221,6 +221,9 @@ class Failure extends Error {
 //   nothing of them is opened here.
 // - tokens: the token ledger (tokenledger.js), { start(), batch(max), sent(batch) }: the tokens burned, sent after a heartbeat
 // - isOnline(): whether the PC has a network now (default Electron's net.isOnline; none outside Electron)
+// No input for this long (seconds) reads as away from the keyboard (the Mac's Social.awayAfter).
+const AWAY_AFTER = 300;
+
 function createCloud(opts = {}) {
   const dataDir = opts.dataDir;
   if (!dataDir) throw new Error('createCloud: dataDir is required');
@@ -698,6 +701,9 @@ function createCloud(opts = {}) {
     const u = new URL('v1/live', base);
     u.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
     u.searchParams.set('ticket', ticket);
+    // `hb`: this app says whether its user is away at once and again every 25 s (checkAway), so the API takes it as away
+    // until it has and lets the line go when it falls quiet.
+    u.searchParams.set('hb', '1');
     // A WebSocket from here can't count on carrying a header, so the address carries an HMAC of its one-use ticket
     // under the access key instead: it proves the key without giving it away, and is no use with another ticket.
     if (accessKey) u.searchParams.set('ak', crypto.createHmac('sha256', accessKey).update(ticket).digest('hex'));
@@ -849,6 +855,12 @@ function createCloud(opts = {}) {
   let signedIn = false;
   let away = false;
   let awayTimer = null;
+  // Set when the PC goes to sleep (main.js: powerMonitor's suspend), and held after it wakes until input comes after the
+  // wake: a wake at night is nobody at the keyboard. `wokeAt`: when it woke (resume), to tell input since then.
+  let asleep = false;
+  let wokeAt = 0;
+  // When the API was last told: said again every 25 s, which keeps the line alive (`hb`).
+  let toldAt = 0;
   let watchdog = null;
   let heard = 0;
   let pingsSeen = false;
@@ -881,8 +893,8 @@ function createCloud(opts = {}) {
         t.onopen = () => {
           if (ws !== t) return;
           heard = Date.now();
-          away = Number(ask(idleSeconds, 0)) > 600;
-          tellAway();
+          // Measured now, not the last word: it may be from before a sleep.
+          checkAway(true);
         };
         t.onmessage = (e) => {
           if (ws !== t) return;
@@ -954,26 +966,45 @@ function createCloud(opts = {}) {
 
   // ---------- away from keyboard ----------
 
-  // Like Discord's idle: no key, mouse or touch input anywhere on this PC for 10 minutes. Friends then see "idle" while
-  // the user's own status is online; any input brings it back.
+  // Like Discord's idle: no key, mouse or touch input anywhere on this PC for 5 minutes (AWAY_AFTER), or asleep. Friends
+  // then see "AFK" and can't fire at it; any input brings it back, after a sleep within seconds.
   function watchInput() {
     if (awayTimer) return;
-    awayTimer = setInterval(checkAway, 30_000);
+    awayTimer = setInterval(() => checkAway(), 5_000);
     awayTimer.unref?.();
   }
 
-  function checkAway() {
-    const now = Number(ask(idleSeconds, 0)) > 600;
-    if (now === away) return;
+  function checkAway(always = false) {
+    const idle = Number(ask(idleSeconds, 0)) || 0;
+    // Input since the wake: less idle than the time since it (whole seconds, and 2 s left for the wake's own stir).
+    if (asleep && wokeAt && idle < (Date.now() - wokeAt) / 1000 - 3) asleep = false;
+    const now = asleep || idle > AWAY_AFTER;
+    if (!always && now === away && Date.now() - toldAt < 25_000) return;
     away = now;
-    tellAway();
+    tellAway(idle);
   }
 
-  function tellAway() {
+  // `why` and `idle` only go to the API's log.
+  function tellAway(idle) {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     try {
-      ws.send(JSON.stringify({ type: 'afk', afk: away }));
+      ws.send(JSON.stringify({ type: 'afk', afk: away, why: asleep ? 'sleep' : away ? 'idle' : 'input', idle: Math.round(idle) }));
+      toldAt = Date.now();
     } catch {}
+  }
+
+  // The PC is going to sleep (main.js: suspend): away at once, and until input comes after it wakes.
+  function sleeping() {
+    asleep = true;
+    wokeAt = 0;
+    away = true;
+    tellAway(Number(ask(idleSeconds, 0)) || 0);
+  }
+
+  // The PC woke up (main.js: resume): a fresh line, still away until input comes.
+  function woke() {
+    if (asleep) wokeAt = Date.now();
+    kick();
   }
 
   // Forgets the current line: no more events or checks from it, and it's closed.
@@ -1189,7 +1220,7 @@ function createCloud(opts = {}) {
   };
 
   // `social`: the pages' calls (the allow-list above), for a note window's page, which has no `cloud` handler (notewindow.js).
-  return { start, stop, kick, json, lastHello: () => lastHello, handle, api, social: (method, p, body) => (allowed(String(p)) ? social(String(method || 'GET'), String(p), body) : { error: 'bad_path' }), appCall, notesTicket, fileData };
+  return { start, stop, kick, sleeping, woke, json, lastHello: () => lastHello, handle, api, social: (method, p, body) => (allowed(String(p)) ? social(String(method || 'GET'), String(p), body) : { error: 'bad_path' }), appCall, notesTicket, fileData };
 }
 
 module.exports = { createCloud };

@@ -1756,7 +1756,7 @@ window.Cloud = (() => {
           : f.last
             ? `<span class="fr-sl">${f.last.mine ? `<em>${esc(t('cloud.friends.you'))}</em>` : ''}${esc(Social.preview(f.last))}</span>`
             : pres !== 'offline'
-              ? `<span class="fr-sl fr-sl-${esc(pres)}">${esc(Social.PRESENCE[pres]?.label || pres)}${level ? ` · ${esc(r.name)}` : ''}</span>`
+              ? `<span class="fr-sl fr-sl-${esc(pres)}">${esc(Social.presenceLabel(pres, f.afk))}${level ? ` · ${esc(r.name)}` : ''}</span>`
               : `<span class="fr-sl fr-sl-dim">${esc(quiet === 0 ? t('cloud.friends.activeToday') : quiet === 1 ? t('cloud.friends.activeYesterday') : quiet > 1 ? t('cloud.friends.activeDays', { count: quiet }) : Social.PRESENCE.offline.label)}</span>`;
       // Their last 24 hours, not their today: that ends at their own midnight, wherever they live.
       const last24 = x && x.last24;
@@ -1769,7 +1769,7 @@ window.Cloud = (() => {
       const hover = f.nick ? `${f.name}${tag} · ` : '';
       const fresh = joined.has(f.id) && Date.now() - joined.get(f.id) < 1500;
       return `<div class="mn-row fr-row fr-tile${pres !== 'offline' ? ' on' : ''}${fresh ? ' fr-joined' : ''}${fire.cls}" data-id="${esc(f.id)}" tabindex="0"${fire.tip}>` +
-        `${fire.canvas}${frPic(f, 44, pres !== 'offline' ? 'on' : 'off', level, Social.dot(pres))}` +
+        `${fire.canvas}${frPic(f, 44, pres !== 'offline' ? 'on' : 'off', level, Social.dot(pres, f.afk))}` +
         `<div class="mn-main fr-tx" title="${esc(hover)}${esc(t('cloud.friends.clickProfile'))}"><span class="fr-l1">${name}${Social.adminMark(f, 'row')}` +
         `${window.Badges && f.badge ? window.Badges.small(f.badge, 18, f.id) : ''}${fire.mark}${count ? `<span class="fr-tr"><i class="cnt hot">${count}</i></span>` : ''}</span>` +
         `${hot ? sub.replace('class="fr-sl', 'class="fr-sl fr-new') : sub}` +

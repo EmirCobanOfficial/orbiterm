@@ -20,7 +20,10 @@ window.Social = (() => {
     invisible: { label: t('social.presence.invisible'), hint: t('social.presence.invisible.hint') },
     offline: { label: t('social.presence.offline'), hint: '' },
   };
-  const dot = (p) => `<i class="pdot p-${p || 'offline'}" title="${PRESENCE[p || 'offline'].label}"></i>`;
+  // A friend away by itself (the API's `afk`: no input on any of their computers for 5 min, or asleep) reads "AFK"; the away they
+  // picked reads "away". An older API sends no `afk`: plain away then.
+  const presenceLabel = (p, afk) => (afk && p === 'idle' ? t('social.presence.afk') : PRESENCE[p || 'offline']?.label || p);
+  const dot = (p, afk) => `<i class="pdot p-${p || 'offline'}" title="${presenceLabel(p, afk)}"></i>`;
   // The app's own id for a message (a random UUID): its row in the chat, and a message sent twice counts once.
   const uuid = () => {
     const b = crypto.getRandomValues(new Uint8Array(16));
@@ -211,6 +214,7 @@ window.Social = (() => {
         if (!f) break;
         ev.was = f.presence || 'offline'; // so a view can tell a friend coming online from a status change
         f.presence = ev.presence;
+        f.afk = !!ev.afk;
         break;
       }
       case 'status':
@@ -239,6 +243,8 @@ window.Social = (() => {
         if ('revengeUntil' in ev) f.attack.revengeUntil = ev.revengeUntil;
         // Your cooldown on them: cleared (staging's reset) or the longer one after you cancelled (attack.ts).
         if ('cooldownUntil' in ev) f.attack.cooldownUntil = ev.cooldownUntil;
+        // Really away from the keyboard (or asleep), whatever status they picked: no fire, a fire back neither (attack.js).
+        if ('afk' in ev) f.attack.afk = !!ev.afk;
         break;
       }
       // A fired attack's line in a chat, live (the API sends it 10 s after the fire, once the blast came): the friend's row says
@@ -404,6 +410,7 @@ window.Social = (() => {
 
   return {
     PRESENCE,
+    presenceLabel,
     dot,
     adminMark,
     handle,

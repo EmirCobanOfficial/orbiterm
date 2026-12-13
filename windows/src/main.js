@@ -6390,9 +6390,11 @@ app.whenReady().then(() => {
   // NotesAI.autoStart).
   notesAI.autoStart();
   if (!PROBE) aiColors.autoStart();
-  // The PC woke up: the live line comes back at once, and so does every shared note's (the Mac's Social.kick, notesNetBack).
+  // Asleep is away from the keyboard: friends can't fire at it (cloud.js holds it after the wake until input comes).
+  powerMonitor.on('suspend', () => cloud.sleeping());
+  // The PC woke up: the live line comes back at once, and so does every shared note's (the Mac's Social.woke, notesNetBack).
   powerMonitor.on('resume', () => {
-    cloud.kick();
+    cloud.woke();
     notesNetBack();
   });
   // Viktoria rests while the PC is locked or asleep (the Mac's display sleep), and lets go of the cursor at once.

@@ -163,7 +163,7 @@ window.Attack = (() => {
   // Your switch (Settings › Privacy), and why a friend can't be fired at right now: the dashboard's buttons and the Fire back
   // on the who-fired-at-me card and in a chat (the notices and chat pages) all say the same words.
   const me = () => (window.Social && Social.state() && Social.state().me) || null;
-  // The statuses you can't fire from (the API's `mine_busy`): picked by you, not the automatic away after 10 idle minutes.
+  // The statuses you can't fire from (the API's `mine_busy`): picked by you, not the automatic away after 5 idle minutes.
   const NO_FIRE = { idle: 'attack.status.idle', dnd: 'attack.status.dnd', invisible: 'attack.status.invisible' };
   const myStatusName = () => t(NO_FIRE[(me() || {}).status] || 'attack.status.dnd');
   // Your rocket ban or slow mode (the API's `me.curbs`, kept live by social.js `attack_curbs`), while it runs.
@@ -195,6 +195,9 @@ window.Attack = (() => {
     else if (myCurb('ban')) (why = 'banned'), (until = myCurb('ban').endsAt);
     // An admin's own shield stops every fire, revenge too.
     else if (a.adminShield) why = p === 'offline' ? 'offline' : 'admin_shield';
+    // Really away from the keyboard (the API's `afk`: no input on any of their computers, or asleep): nobody there to see
+    // it, so revenge neither. The away they picked while at the keyboard lets revenge through (below).
+    else if (a.afk && p !== 'offline') why = p === 'dnd' ? 'dnd' : 'away';
     else if (!revenge && p === 'offline') why = 'offline';
     else if (!revenge && p === 'dnd') why = 'dnd';
     else if (!revenge && p === 'idle') why = 'away';

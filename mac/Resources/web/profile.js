@@ -502,8 +502,10 @@ window.Profile = (() => {
     const nick = isFriend ? (prof?.nick ?? f?.nick ?? null) : null;
     // The card shows what everybody sees: a stranger has no status dot (an admin's moderation console shows the real one), and
     // someone else's "invisible" is drawn as offline.
-    const presence = isSelf ? (Social?.state()?.me?.status || 'offline') : (isFriend ? (prof?.presence || f?.presence || 'offline') : null);
+    const presence = isSelf ? (Social?.state()?.me?.status || 'offline') : (isFriend ? (f?.presence || prof?.presence || 'offline') : null);
     const cardPresence = presence === 'invisible' && !isSelf ? 'offline' : presence;
+    // Away by itself (the API's afk), not picked: "AFK". A friend's only: your own card shows the status you picked.
+    const afk = isFriend && !!f?.afk;
     const themeId = prof?.theme ?? seed?.theme ?? null;
 
     host.classList.add('pv-body');
@@ -581,7 +583,7 @@ window.Profile = (() => {
     const picHTML = avatar
       ? `<img class="me-pic" alt="" src="${esc(avatar)}">`
       : `<span class="me-pic pp-mono" aria-hidden="true">${esc(name.trim().charAt(0).toUpperCase() || '?')}</span>`;
-    const dotHTML = cardPresence ? Social.dot(cardPresence) : '';
+    const dotHTML = cardPresence ? Social?.dot?.(cardPresence, afk) ?? '' : '';
     // On the team (the API's `admin: true`, never the name): the root# plate and "Orbiterm team" under the name. The profile's
     // answer decides once it's here; until then the row or friend it was opened from (yours: the social state's `me`).
     const admin = (prof ? prof.admin : isSelf ? Social?.state()?.me?.admin : (seed || f || {}).admin) === true;
@@ -614,7 +616,7 @@ window.Profile = (() => {
       ? `<p class="pp-status"><span class="pp-pres">${esc(Social?.PRESENCE[cardPresence]?.label || cardPresence)}</span>${joinedStr ? `<span class="pp-joined">${esc(t('profile.joined', { date: joinedStr }))}</span>` : ''}` +
         `<span class="pp-acct">${A?.signedIn ? `${esc(t('profile.signedIn'))}${A.github ? ` · GitHub ${esc(A.github)}` : ''}` : esc(t('profile.notSignedIn'))}</span></p>`
       : isFriend
-        ? `<p class="pp-status">${cardPresence ? `<span class="pp-pres">${esc(Social?.PRESENCE[cardPresence]?.label || cardPresence)}</span>` : ''}${joinedStr ? `<span class="pp-joined">${esc(t('profile.joined', { date: joinedStr }))}</span>` : ''}${sinceStr ? `<span class="pp-acct">${esc(t('profile.friendsSince', { date: sinceStr }))}</span>` : ''}</p>`
+        ? `<p class="pp-status">${cardPresence ? `<span class="pp-pres">${Social?.dot?.(cardPresence, afk) ?? ''} ${esc(Social?.presenceLabel?.(cardPresence, afk) || Social?.PRESENCE?.[cardPresence]?.label || cardPresence)}</span>` : ''}${joinedStr ? `<span class="pp-joined">${esc(t('profile.joined', { date: joinedStr }))}</span>` : ''}${sinceStr ? `<span class="pp-acct">${esc(t('profile.friendsSince', { date: sinceStr }))}</span>` : ''}</p>`
         : '';
 
     const heroHTML =

@@ -20,6 +20,13 @@ final class Social {
     private var signedIn = false
     private var away = false
     private var awayTimer: Timer?
+    /// Set when this Mac goes to sleep, and held after it wakes until input comes after the wake: a wake at night (the
+    /// network, Power Nap) is nobody at the keyboard, and the idle time may not count the sleep, so it can read a few minutes.
+    private var asleep = false
+    /// When it woke up for its user (didWake; a dark wake doesn't say), to tell input since then.
+    private var wokeAt: Date?
+    /// No input for this long reads as away from the keyboard.
+    static let awayAfter: Double = 300
 
     /// Cloud's state changed: keep the line open while signed in and the API answers. Not before there's a name: a token
     /// from the welcome screen (Cloud.begin) reaches no friends or messages yet.
@@ -66,8 +73,23 @@ final class Social {
             receive(t)
             ping(t)
             watchInput()
-            tellAway()
+            // Measured now, not the last word: it may be from before a sleep.
+            checkAway(always: true)
         }
+    }
+
+    /// This Mac is going to sleep: away at once, and until input comes after it wakes.
+    func sleeping() {
+        asleep = true
+        wokeAt = nil
+        away = true
+        tellAway(Self.idleSeconds())
+    }
+
+    /// This Mac woke up for its user: a fresh line (kick), still away until input comes.
+    func woke() {
+        if asleep { wokeAt = Date() }
+        kick()
     }
 
     /// A live event as the pages may have it: they run it as code (radar.push, __messages.event), so only JSON goes on,
@@ -99,12 +121,14 @@ final class Social {
 
     /// The API pings every 25 s; this side checks too, so a line that died silently (sleep, a network switch) is
     /// noticed within half a minute. A dead connection doesn't fail the ping, it just never answers: no pong within
-    /// 10 s counts as dead.
+    /// 10 s counts as dead. Each time it also says whether its user is away (the line's `hb=1`): the API lets the line go
+    /// when that stops, even if something between answers its pings while this Mac sleeps.
     private func ping(_ t: URLSessionWebSocketTask) {
         pinger?.invalidate()
         let timer = Timer(timeInterval: 25, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.task === t else { return }
+                self.tellAway(Self.idleSeconds())
                 let answered = Answered()
                 t.sendPing { error in
                     answered.flag = true
@@ -125,25 +149,30 @@ final class Social {
 
     // MARK: away from keyboard
 
-    /// Like Discord's idle: no key, mouse or trackpad input anywhere on this Mac for 10 minutes. Friends then see
-    /// "idle" while the user's own status is online; any input brings it back.
+    /// Like Discord's idle: no key, mouse or trackpad input anywhere on this Mac for 5 minutes, or asleep. Friends then
+    /// see "AFK" and can't fire at it; any input brings it back, after a sleep within seconds.
     private func watchInput() {
         guard awayTimer == nil else { return }
-        let t = Timer(timeInterval: 30, repeats: true) { _ in Task { @MainActor in Social.shared.checkAway() } }
-        t.tolerance = 10
+        let t = Timer(timeInterval: 5, repeats: true) { _ in Task { @MainActor in Social.shared.checkAway() } }
+        t.tolerance = 2
         RunLoop.main.add(t, forMode: .common)
         awayTimer = t
     }
 
-    private func checkAway() {
-        let now = Self.idleSeconds() > 600
-        guard now != away else { return }
+    private func checkAway(always: Bool = false) {
+        let idle = Self.idleSeconds()
+        // Input since the wake: less idle than the time since it (2 s left for the wake's own stir).
+        if asleep, let w = wokeAt, idle < Date().timeIntervalSince(w) - 2 { asleep = false }
+        let now = asleep || idle > Self.awayAfter
+        guard always || now != away else { return }
         away = now
-        tellAway()
+        tellAway(idle)
     }
 
-    private func tellAway() {
-        task?.send(.string(away ? #"{"type":"afk","afk":true}"# : #"{"type":"afk","afk":false}"#)) { _ in }
+    /// `why` and `idle` only go to the API's log.
+    private func tellAway(_ idle: Double) {
+        let why = asleep ? "sleep" : away ? "idle" : "input"
+        task?.send(.string(#"{"type":"afk","afk":\#(away),"why":"\#(why)","idle":\#(Int(idle))}"#)) { _ in }
     }
 
     /// Seconds since the last input on this Mac (IOHIDSystem's HIDIdleTime, in nanoseconds).

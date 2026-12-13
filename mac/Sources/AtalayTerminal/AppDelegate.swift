@@ -47,10 +47,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         installMonitors()
         if !Trackpad.start() { NSLog("Orbiterm: trackpad finger tracking unavailable; ⌃ and the middle mouse button open the Ring") }
+        // Asleep is away from the keyboard: friends can't fire at it (Social.sleeping holds it after the wake until input).
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { Social.shared.sleeping() }
+        }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
             Trackpad.start()
             // Sleep kills the live line to the API without a word; open a fresh one.
-            MainActor.assumeIsolated { Social.shared.kick() }
+            MainActor.assumeIsolated { Social.shared.woke() }
         }
         engine.start()
         McpHub.shared.onChange = { [weak self] in self?.controller.pushMcp() }
