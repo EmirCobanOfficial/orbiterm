@@ -103,7 +103,9 @@ body::after {
   height: 100vh;
   padding: 8px;
   gap: 8px;
-  grid-template-columns: 48px minmax(17.5rem, 22%) minmax(0, 1fr) minmax(270px, 23%);
+  /* The chats column: the old session cards' column (minmax(250px, 21%)) plus the panel's borders and insets (2 + 2 x 7px),
+     so a card in the panel is exactly as wide as the old cards were. */
+  grid-template-columns: 48px minmax(calc(250px + 16px), calc(21% + 16px)) minmax(0, 1fr) minmax(270px, 23%);
   grid-template-rows: auto minmax(0, 1fr) minmax(176px, 27vh) 22px;
 }
 
@@ -269,12 +271,7 @@ body::after {
 .pill.waiting { color: var(--ink); border-color: var(--warn); background: var(--warn); }
 .pill.ended { color: var(--dim); }
 .card .title { margin-top: 4px; overflow: hidden; color: var(--title); white-space: nowrap; text-overflow: ellipsis; }
-.card .path { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--dim); font-size: 0.88em; white-space: nowrap; }
-.card .path .p { overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
-.card .path .p bdi { unicode-bidi: plaintext; }
-/* A worktree's label on its session card's path line (the path is the main repo's). */
-.wtchip { flex: none; padding: 0 5px; border: 1px solid rgba(var(--accent-soft-rgb), 0.55); color: var(--accent-soft); font-size: 0.92em; white-space: nowrap; }
-.wtchip .k { color: var(--txt3); }
+.card .path { overflow: hidden; color: var(--dim); font-size: 0.88em; white-space: nowrap; text-overflow: ellipsis; }
 .card .act { margin-top: 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .card .ctx { display: flex; align-items: center; gap: 6px; margin-top: 5px; color: var(--dim); font-size: 0.88em; }
 .bar { position: relative; flex: 1; height: 5px; overflow: hidden; background: rgba(255, 255, 255, 0.07); }
@@ -490,7 +487,7 @@ body::after {
 @media (max-width: 1250px) {
   .marquee, .kpi:nth-child(7), .kpi:nth-child(8) { display: none; }
   /* The left edge's activity bar keeps its column (48px), as in the full layout. */
-  #app { grid-template-columns: 48px minmax(230px, 26%) minmax(0, 1fr) minmax(240px, 24%); }
+  #app { grid-template-columns: 48px minmax(calc(230px + 16px), calc(26% + 16px)) minmax(0, 1fr) minmax(240px, 24%); }
 }
 @media (max-width: 920px) {
   body { overflow: auto; }

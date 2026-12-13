@@ -141,8 +141,8 @@
   const lastPart = (s) => String(s || '').split(/[\\/]/).filter(Boolean).pop() || String(s || '');
 
   // ---------- the list's groups ----------
-  // The folders: { key, cwd, items, terms, pinned, kids: worktree groups }. A linked worktree's folder sits in its main
-  // folder's group when that is in the list.
+  // The folders: { key, cwd, items, terms, pinned }. A linked worktree is a folder of its own (the branch mark and its state
+  // on its strip), not a tree under its main folder.
   function build(rows, terms) {
     const folders = (data && data.folders) || {};
     const groups = [];
@@ -150,7 +150,7 @@
     const group = (key, cwd) => {
       let g = byKey.get(key);
       if (!g) {
-        byKey.set(key, (g = { key, cwd: (folders[key] && folders[key].cwd) || cwd, items: [], terms: [], pinned: false, kids: [] }));
+        byKey.set(key, (g = { key, cwd: (folders[key] && folders[key].cwd) || cwd, items: [], terms: [], pinned: false }));
         groups.push(g);
       }
       return g;
@@ -171,15 +171,7 @@
     }
     for (const t of terms) group(t.key, t.cwd).terms.push(t);
     for (const g of groups) g.total = (g.total || 0) + g.items.length;
-    const top = [];
-    for (const g of groups) {
-      const wt = folders[g.key] && folders[g.key].wt;
-      const parent = wt && wt.main && wt.main !== g.key ? byKey.get(wt.main) : null;
-      // One opened from the list (pinned) stays a folder of its own: its pin and its "Remove from the List" are there.
-      if (parent && !g.pinned && !(folders[parent.key] && folders[parent.key].wt)) parent.kids.push(g);
-      else top.push(g);
-    }
-    return { top, groups };
+    return { top: groups, groups };
   }
 
   // ---------- drawing ----------
@@ -226,23 +218,9 @@
       (wst && wst.text ? `<span class="wts">${wtState(wst.text)}</span>` : '') +
       '<span class="acts">' +
       `<button type="button" class="farc" data-act="archive" title="${esc(t('chats.folder.archive.title'))}" aria-label="${esc(t('chats.folder.archive.aria'))}">${I.archive}</button>` +
-      (f.repo && !gone ? `<button type="button" data-act="wt" title="${esc(t('chats.folder.wt.title'))}" aria-label="${esc(t('chats.folder.wt.aria'))}">${I.branch}</button>` : '') +
       (gone ? '' : `<button type="button" data-act="new" title="${esc(t('chats.folder.new'))}" aria-label="${esc(t('chats.folder.new'))}">${I.plus}</button>`) + '</span></div>';
   }
 
-  function wtHTML(w, q, all) {
-    const f = (data.folders || {})[w.key] || {};
-    const wt = f.wt || {};
-    const shown = all || q ? w.items : w.items.slice(0, 3);
-    // Its chats all live (their cards are on top): its line stays, with its state, its + and its menu.
-    if (!shown.length && !w.terms.length && (q || !w.total)) return '';
-    const gone = !!(wt.state && wt.state.deleted);
-    const branch = wt.branch || f.label || lastPart(w.cwd);
-    return `<div class="sl-wt${gone ? ' gone' : ''}" data-key="${esc(w.key)}" data-cwd="${esc(w.cwd)}"><div class="sl-wth" data-key="${esc(w.key)}" data-cwd="${esc(w.cwd)}" title="${esc(t('chats.wt.tip', { path: f.path || w.cwd, branch }))}">` +
-      `${I.branch}<span class="k">${esc(t('chats.wt.label'))}</span><b>${esc(branch)}</b><span class="n">${w.total || ''}</span><span class="d">${wtState(wt.state && wt.state.text)}</span>` +
-      (gone ? '' : `<button type="button" class="plus" data-act="new" title="${esc(t('chats.wt.new'))}" aria-label="${esc(t('chats.wt.new'))}">${I.plus}</button>`) +
-      `</div>${w.terms.map(termHTML).join('')}${shown.map((r) => rowHTML(r)).join('')}</div>`;
-  }
 
   function section(title, n, extra = '', cls = '') {
     return `<div class="sl-sec${cls ? ' ' + cls : ''}">${cls === 'fav' ? I.starOn : ''}<span>${title}</span><span class="n">${n}</span>${extra}</div>`;
@@ -290,28 +268,25 @@
     for (const nm of names.values()) dup.set(nm, (dup.get(nm) || 0) + 1);
     let html = favs.length ? section(esc(t('chats.favorites')), favs.length, '', 'fav') + favs.map((r) => rowHTML(r)).join('') : '';
     let shownFolders = 0;
-    const kidTotal = (g) => g.kids.reduce((k, w) => k + w.total, 0);
     for (const g of top) {
-      if (q && !g.items.length && !g.terms.length && !g.kids.some((w) => w.items.length || w.terms.length)) continue;
+      if (q && !g.items.length && !g.terms.length) continue;
       const f = folders[g.key] || { label: g.cwd, path: g.cwd };
       const name = dup.get(names.get(g)) > 1 ? f.label : names.get(g);
       const shut = folded.has(g.key) && !q;
       const all = expanded.has(g.key) || q !== '';
       const first = all ? g.items : g.items.slice(0, 5);
-      const hidden = (g.items.length - first.length) + g.kids.reduce((k, w) => k + (all ? 0 : Math.max(0, w.items.length - 3)), 0);
+      const hidden = g.items.length - first.length;
       let rowsHTML = '';
       if (!shut) {
         rowsHTML += g.terms.map(termHTML).join('') + first.map((r) => rowHTML(r)).join('');
-        const wts = g.kids.map((w) => wtHTML(w, q, all)).join('');
-        rowsHTML += wts;
         if (hidden > 0) rowsHTML += `<button type="button" class="sl-more" data-key="${esc(g.key)}">${esc(t('chats.more', { n: hidden }))}</button>`;
-        if (!g.items.length && !g.terms.length && !wts && !g.total && !kidTotal(g)) {
+        if (!g.items.length && !g.terms.length && !g.total) {
           rowsHTML += `<div class="sl-empty">${esc(t('chats.empty.text'))} · <button type="button" data-act="new">${esc(t('chats.empty.btn'))}</button></div>`;
         }
       }
       const opening = !shut && g.key === unfolding ? ' unfolding' : '';
       html += `<section class="sl-grp${shut ? ' shut' : ''}${opening}" role="group" data-key="${esc(g.key)}" data-cwd="${esc(g.cwd)}">` +
-        foldHTML(g, f, name, g.total + kidTotal(g), shut, g.terms.length + g.kids.reduce((k, w) => k + w.terms.length, 0)) + `<div class="sl-rows">${rowsHTML}</div></section>`;
+        foldHTML(g, f, name, g.total, shut, g.terms.length) + `<div class="sl-rows">${rowsHTML}</div></section>`;
       shownFolders++;
     }
     const savedN = data.rows.filter((r) => !isHidden(r)).length;
@@ -551,8 +526,6 @@
     if (tr) return post({ type: 'showTerminal', id: tr.dataset.term });
     const empty = e.target.closest('.sl-empty');
     if (empty && button) return post({ type: 'newTerminal', cwd: empty.closest('.sl-grp').dataset.cwd });
-    const wth = e.target.closest('.sl-wth');
-    if (wth) return button && button.dataset.act === 'new' ? post({ type: 'newTerminal', cwd: wth.dataset.cwd }) : undefined;
     const r = e.target.closest('.sl-row');
     if (r && e.target.classList.contains('sl-ren')) return;
     if (r) {
@@ -569,7 +542,6 @@
     if (!h) return;
     const act = button && button.dataset.act;
     if (act === 'new') return post({ type: 'newTerminal', cwd: h.dataset.cwd });
-    if (act === 'wt') return post({ type: 'newWorktree', cwd: h.dataset.cwd });
     if (act === 'archive') return archiveFolder(h.dataset.key);
     if (e.ctrlKey || e.metaKey || e.shiftKey) return pick(h.dataset.key);
     fold(h.dataset.key);
@@ -680,25 +652,23 @@
     else if (choice === 'new' || choice === 'reveal') post({ type: choice === 'new' ? 'newTerminal' : 'reveal', cwd: tm.cwd });
   }
 
-  async function folderMenu(h, at, isWt) {
+  async function folderMenu(h, at) {
     const key = h.dataset.key, cwd = h.dataset.cwd, sel = picked.has(key), n = picked.size;
     const f = folderOf(key);
     const items = [];
-    // A deleted worktree's folder (nested, or listed on its own): nothing to open in it.
+    // A deleted worktree's folder: nothing to open in it.
     const gone = !!(f.wt && f.wt.state && f.wt.state.deleted);
-    if (!isWt && n > 1 && sel) {
+    if (n > 1 && sel) {
       items.push({ id: 'bulkOn', title: t('chats.menu.bulkOn', { n }) }, { id: 'bulkOff', title: t('chats.menu.bulkOff', { n }) }, { separator: true });
     }
-    items.push({ id: 'new', title: isWt ? t('chats.menu.newInWt') : t('chats.menu.new'), enabled: !gone });
-    if ('repo' in f || isWt) items.push({ id: 'worktree', title: t('chats.menu.newWt'), enabled: !gone && (isWt || !!f.repo) });
-    if (!isWt) items.push({ id: 'fold', title: folded.has(key) ? t('chats.menu.unfold') : t('chats.menu.fold') });
+    items.push({ id: 'new', title: t('chats.menu.new'), enabled: !gone });
+    if ('repo' in f) items.push({ id: 'worktree', title: t('chats.menu.newWt'), enabled: !gone && !!f.repo });
+    items.push({ id: 'fold', title: folded.has(key) ? t('chats.menu.unfold') : t('chats.menu.fold') });
     items.push({ id: 'reveal', title: t('chats.menu.reveal', { app: FILE_MANAGER }), enabled: !gone });
-    if (!isWt) {
-      items.push({ separator: true }, { id: 'select', title: sel ? t('chats.menu.deselect') : t('chats.menu.select') }, { id: 'archive', title: t('chats.menu.archiveFolder') });
-      if (h.dataset.pinned) items.push({ id: 'unpin', title: t('chats.menu.unpin') });
-    }
-    const all = !isWt && n > 1 && sel ? [...picked] : [key];
-    if (!isWt) items.push({ separator: true }, { id: 'delete', title: all.length > 1 ? t('chats.menu.deleteFolders.many', { n: all.length }) : t('chats.menu.deleteFolders') });
+    items.push({ separator: true }, { id: 'select', title: sel ? t('chats.menu.deselect') : t('chats.menu.select') }, { id: 'archive', title: t('chats.menu.archiveFolder') });
+    if (h.dataset.pinned) items.push({ id: 'unpin', title: t('chats.menu.unpin') });
+    const all = n > 1 && sel ? [...picked] : [key];
+    items.push({ separator: true }, { id: 'delete', title: all.length > 1 ? t('chats.menu.deleteFolders.many', { n: all.length }) : t('chats.menu.deleteFolders') });
     const wt = f.wt;
     if (wt && Array.isArray(wt.items) && wt.items.length) {
       items.push({ separator: true }, ...wt.items.map((x) => ({ id: `wt:${x.id}`, title: x.title, enabled: x.enabled !== false })));
@@ -737,10 +707,8 @@
       if (item) chatMenu(item, at, false, r);
       return true;
     }
-    const w = el.closest('.sl-wth');
-    if (w) return folderMenu(w, at, true), true;
     const h = el.closest('.sl-fold');
-    if (h) return folderMenu(h, at, false), true;
+    if (h) return folderMenu(h, at), true;
     return false;
   }
   root.addEventListener('contextmenu', (e) => {

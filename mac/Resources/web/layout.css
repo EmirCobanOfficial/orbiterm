@@ -9,10 +9,10 @@
 .pl-panel.pl-hidden, .pl-panel.pl-dragging { display: none !important; }
 
 /* the page's parts' sizes, when one was dragged */
-#app.lay-w { grid-template-columns: 48px var(--lay-sess, minmax(17.5rem, 22%)) minmax(0, 1fr) var(--lay-right, minmax(270px, 23%)); }
+#app.lay-w { grid-template-columns: 48px var(--lay-sess, minmax(calc(250px + 16px), calc(21% + 16px))) minmax(0, 1fr) var(--lay-right, minmax(270px, 23%)); }
 #app.lay-h { grid-template-rows: auto minmax(0, 1fr) var(--lay-bottom, minmax(176px, 27vh)) 22px; }
 @media (max-width: 1250px) {
-  #app.lay-w { grid-template-columns: 48px var(--lay-sess, minmax(230px, 26%)) minmax(0, 1fr) var(--lay-right, minmax(240px, 24%)); }
+  #app.lay-w { grid-template-columns: 48px var(--lay-sess, minmax(calc(230px + 16px), calc(26% + 16px))) minmax(0, 1fr) var(--lay-right, minmax(240px, 24%)); }
 }
 /* every panel hidden from the column or the row: the map (and the column) take its room */
 #app.no-right #right, #app.no-bottom #bottom { display: none; }

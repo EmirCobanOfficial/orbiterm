@@ -1425,11 +1425,11 @@ async function endSession(id) {
 
 function createCard() {
   const el = document.createElement('div');
-  el.className = 'card sl-mini';
+  el.className = 'card';
   el.__born = Date.now();
   el.innerHTML = `<div class="ch"><span class="lights"><i class="l-close"></i><i class="l-min"></i></span><b class="nm"></b><span class="kind"></span><span class="pill"></span></div>
 <div class="title"></div><div class="path"></div><div class="act"></div>
-<div class="ctx"><span>${esc(t('app.card.ctx'))}</span><div class="bar"><i></i></div><span class="cv"></span></div>
+<div class="ctx"><span>${esc(t('app.card.ctx'))}</span><div class="bar"><i></i></div><span class="ctxv"></span></div>
 <div class="kv"><span class="md"></span><span>${esc(t('app.card.tools'))} <b class="tl"></b></span><span>${esc(t('app.card.web'))} <b class="wb"></b></span><span>${esc(t('app.card.err'))} <b class="er"></b></span><span class="mem" hidden>${esc(t('app.card.mem'))} <b class="mm"></b></span><span class="cost"></span></div>
 <svg class="spark" viewBox="0 0 120 20" preserveAspectRatio="none"></svg><div class="ag"></div><div class="flags"></div>`;
   el.addEventListener('click', () => focusSession(el.dataset.key));
@@ -1442,11 +1442,6 @@ function createCard() {
     toggleCollapsed(el.dataset.key);
   });
   return el;
-}
-function pathHTML(s) {
-  const wt = s.wt;
-  if (!wt) return `<span class="p"><bdi>${esc(s.cwd + (s.branch ? `  ⎇ ${s.branch}` : ''))}</bdi></span>`;
-  return `<span class="p"><bdi>${esc(wt.main + (wt.sub ? '/' + wt.sub : ''))}</bdi></span><span class="wtchip">⎇ <span class="k">${esc(t('app.card.worktree'))}</span> ${esc(wt.branch)}</span>`;
 }
 function updateCard(el, s) {
   const q = (sel) => el.querySelector(sel);
@@ -1467,14 +1462,15 @@ function updateCard(el, s) {
   setText(pill, `${STATUS[s.status].label} ${s.status === 'ended' ? '' : clock(Date.now() - (s.statusSince || s.lastTs))}`);
   setText(q('.title'), s.title || s.lastPrompt || '—');
   q('.title').title = s.lastPrompt || '';
-  // A worktree's card shows its main repo's path (so a repo's cards read as one project) and a chip saying which worktree.
-  setHTML(q('.path'), pathHTML(s));
+  // The folder and its branch, as the first cards had them (a worktree's card: its own folder and branch).
+  const branch = s.branch || (s.wt && s.wt.branch) || '';
+  setText(q('.path'), s.cwd + (branch ? `  ⎇ ${branch}` : ''));
   setHTML(q('.act'), actionHTML(s));
   const pct = s.ctxMax ? Math.min(1, s.ctx / s.ctxMax) : 0;
   const bar = q('.bar > i');
   bar.style.width = (pct * 100).toFixed(1) + '%';
   bar.style.background = ctxCss(pct);
-  setText(q('.cv'), `${fmtTok(s.ctx)}${s.ctxMax ? ' / ' + fmtTok(s.ctxMax) : ''}`);
+  setText(q('.ctxv'), `${fmtTok(s.ctx)}${s.ctxMax ? ' / ' + fmtTok(s.ctxMax) : ''}`);
   setText(q('.md'), [s.model, s.effort].filter(Boolean).join(' · '));
   setText(q('.tl'), s.tools);
   setText(q('.wb'), s.web);
@@ -1484,7 +1480,8 @@ function updateCard(el, s) {
   const mem = q('.mem');
   if (mem) {
     const mt = memText(s);
-    mem.hidden = !mt.text;
+    // Only when it is heavy (2 GB and more, amber): the old card's line keeps its one row otherwise.
+    mem.hidden = !mt.text || !mt.heavy;
     setText(q('.mm'), mt.text);
     mem.classList.toggle('heavy', mt.heavy);
     mem.title = mt.title;
