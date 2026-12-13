@@ -201,7 +201,7 @@ window.Messages = (() => {
       const n = p.note;
       body =
         head(t('messages.noteInvite.tag'), n.owner, p.at) +
-        `<div class="mb-text">${I18N.html('messages.noteInvite.text', { name: Social.handle(n.owner), title: n.title || t('messages.noteInvite.fallback') })}</div>` +
+        `<div class="mb-text">${I18N.html('messages.noteInvite.text', { name: Social.handle(n.owner), title: (window.notesSecrets ? window.notesSecrets.veil(n.title || '') : n.title) || t('messages.noteInvite.fallback') })}</div>` +
         `<div class="mb-actions"><button class="go" data-act="noteOpen">${esc(t('messages.accept'))}</button><button data-act="noteDecline">${esc(t('messages.decline'))}</button></div>`;
     } else if (p.kind === 'nudge') {
       return nudgeHTML(p);

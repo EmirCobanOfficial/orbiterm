@@ -5,7 +5,10 @@
 //     t  the type: p h1 h2 h3 todo bullet num quote code divider (any other string is a type from a newer Orbiterm: kept, never touched)
 //     c  the to-do's tick
 //     i  the indent, 0 to 4
-//     x  the text, a Y.Text (a link is Markdown inside it, as it always was)
+//     x  the text, a Y.Text (a link is Markdown inside it, as it always was); its letters may carry one format, h:
+//        true  hidden by hand (dots for everyone who has the note, until someone shows it again)
+//        false shown by hand: a password the notes would show as dots (web/notes-secrets.js), shown for everyone
+//        A format goes with its letters, so typing before, in or after it, here or at a friend's, keeps it on them.
 //     e  fields this version doesn't know of, as they came: written back as they were
 //   doc.getMap('edits')   the last changes an AI made (later: shown to the note's other writers)
 //
@@ -18,8 +21,9 @@ import { generateNKeysBetween } from 'fractional-indexing';
 export { Y };
 
 export const KNOWN_TYPES = ['p', 'h1', 'h2', 'h3', 'todo', 'bullet', 'num', 'quote', 'code', 'divider'];
-const LISTED = new Set(['id', 'type', 'text', 'checked', 'indent']);
+const LISTED = new Set(['id', 'type', 'text', 'checked', 'indent', 'hide', 'show']);
 const MAX_INDENT = 4;
+const MAX_MARKS = 1000;
 
 /** An AI's change: `by` is who made it. */
 export class AiOrigin {
@@ -63,6 +67,55 @@ export function diffText(a, b, caret) {
 const isHigh = (c) => c >= 0xd800 && c <= 0xdbff;
 const isLow = (c) => c >= 0xdc00 && c <= 0xdfff;
 
+/** A text's hidden (h: true) and shown (h: false) runs: { hide, show }, each [[start, end], …] in order. */
+export function marksOf(x) {
+  const hide = [];
+  const show = [];
+  // shortcut: Yjs's own flag (13.6) that a format was ever in this text, so a text without one isn't walked on every change;
+  // see it's still there on a Yjs upgrade (the selfcheck would fail: no runs read).
+  if (x._hasFormatting === false) return { hide, show };
+  let at = 0;
+  for (const op of x.toDelta()) {
+    const n = typeof op.insert === 'string' ? op.insert.length : 1;
+    const h = op.attributes ? op.attributes.h : undefined;
+    const to = h === true ? hide : h === false ? show : null;
+    if (to) {
+      const last = to[to.length - 1];
+      if (last && last[1] === at) last[1] = at + n;
+      else to.push([at, at + n]);
+    }
+    at += n;
+  }
+  return { hide, show };
+}
+const markAt = (m, i) => (m.hide.some(([s, e]) => i >= s && i < e) ? true : m.show.some(([s, e]) => i >= s && i < e) ? false : undefined);
+
+/** Letters put in a text: hidden (or shown) only when they land inside such a run; at its start or end they are plain, so
+ *  what's typed after a hidden word isn't hidden too (Yjs would give them the format of the letter before). */
+function put(x, at, s) {
+  if (!s) return;
+  if (x._hasFormatting === false) return x.insert(at, s);
+  const m = marksOf(x);
+  const v = at > 0 ? markAt(m, at - 1) : undefined;
+  x.insert(at, s, v !== undefined && markAt(m, at) === v ? { h: v } : {});
+}
+
+/** Runs read from a file or a friend's block: whole numbers inside the text, in order, not too many. */
+function runsOf(v, len) {
+  if (!Array.isArray(v)) return [];
+  return v.filter((r) => Array.isArray(r) && Number.isInteger(r[0]) && Number.isInteger(r[1]) && r[0] >= 0 && r[0] < r[1] && r[1] <= len).slice(0, MAX_MARKS).map((r) => [r[0], r[1]]);
+}
+/** The runs of `m` from `a` to `z`, counted from `a`. */
+function cut(m, a, z) {
+  const one = (l) => l.filter(([s, e]) => e > a && s < z).map(([s, e]) => [Math.max(s, a) - a, Math.min(e, z) - a]);
+  return { hide: one(m.hide), show: one(m.show) };
+}
+/** Runs put on a text, `base` letters in (shown first: a letter in both is hidden). */
+function mark(x, m, base = 0) {
+  for (const [s, e] of m.show || []) x.format(base + s, e - s, { h: false });
+  for (const [s, e] of m.hide || []) x.format(base + s, e - s, { h: true });
+}
+
 /** The fields of a block this version doesn't know of, as a plain object without the ones it does (a friend's document may carry anything). */
 function extras(e, type) {
   if (!e || typeof e !== 'object' || Array.isArray(e)) return undefined;
@@ -80,6 +133,7 @@ function derive(id, m) {
     id,
     type,
     text: x instanceof Y.Text ? x.toString() : '',
+    ...(x instanceof Y.Text ? marksOf(x) : { hide: [], show: [] }),
     checked: !!m.get('c'),
     indent: level(m.get('i')),
     e: extras(m.get('e'), type),
@@ -96,6 +150,10 @@ export function specOf(b, id) {
   const e = {};
   if (known(b.type)) {
     Object.assign(spec, { text: String(b.text ?? ''), checked: !!b.checked, indent: level(b.indent) });
+    const hide = runsOf(b.hide, spec.text.length);
+    const show = runsOf(b.show, spec.text.length);
+    if (hide.length) spec.hide = hide;
+    if (show.length) spec.show = show;
     for (const k of Object.keys(b)) if (!LISTED.has(k)) e[k] = b[k];
   } else {
     Object.assign(spec, { text: '', checked: false, indent: 0 });
@@ -142,7 +200,12 @@ export class NoteModel {
     m.set('t', type);
     m.set('c', !!b.checked && known(type));
     m.set('i', known(type) ? level(b.indent) : 0);
-    m.set('x', new Y.Text(known(type) ? String(b.text ?? '') : ''));
+    const x = new Y.Text(known(type) ? String(b.text ?? '') : '');
+    if (known(type)) {
+      const len = String(b.text ?? '').length;
+      mark(x, { hide: runsOf(b.hide, len), show: runsOf(b.show, len) });
+    }
+    m.set('x', x);
     if (b.e && typeof b.e === 'object' && Object.keys(b.e).length) m.set('e', b.e);
     return m;
   }
@@ -241,7 +304,7 @@ export class NoteModel {
   textInsert(id, at, s) {
     this.tx(() => {
       const x = this._ytext(id);
-      if (x && s) x.insert(Math.max(0, Math.min(at, x.length)), s);
+      if (x && s) put(x, Math.max(0, Math.min(at, x.length)), s);
     });
   }
   textDelete(id, at, n) {
@@ -260,7 +323,7 @@ export class NoteModel {
       from = Math.max(0, Math.min(from, x.length));
       to = Math.max(from, Math.min(to, x.length));
       if (to > from) x.delete(from, to - from);
-      if (s) x.insert(from, s);
+      put(x, from, s);
     });
   }
   /** The text made `text`, by the smallest change (typing: `caret` is where the cursor is now). */
@@ -270,7 +333,19 @@ export class NoteModel {
       if (!x) return;
       const d = diffText(x.toString(), String(text), caret);
       if (d.del) x.delete(d.at, d.del);
-      if (d.ins) x.insert(d.at, d.ins);
+      put(x, d.at, d.ins);
+    });
+  }
+
+  /** From `from` to `to`: hidden for everyone (true), shown for everyone though the notes would hide it (false), or as the
+   *  notes show it (null). */
+  setHidden(id, from, to, v) {
+    this.tx(() => {
+      const x = this._ytext(id);
+      if (!x) return;
+      from = Math.max(0, Math.min(from, x.length));
+      to = Math.max(from, Math.min(to, x.length));
+      if (to > from) x.format(from, to - from, { h: v === true || v === false ? v : null });
     });
   }
 
@@ -322,8 +397,9 @@ export class NoteModel {
       if (!x) return;
       at = Math.max(0, Math.min(at, x.length));
       const tail = x.toString().slice(at);
+      const m = cut(marksOf(x), at, at + tail.length);
       if (tail) x.delete(at, tail.length);
-      made = this.insert(id, { ...spec, text: tail })[0];
+      made = this.insert(id, { ...spec, text: tail, ...m })[0];
     });
     return made;
   }
@@ -335,7 +411,10 @@ export class NoteModel {
       const from = this._ytext(fromId);
       if (!into || !from) return;
       const s = from.toString();
-      if (s) into.insert(into.length, s);
+      const base = into.length;
+      const m = marksOf(from);
+      put(into, base, s);
+      mark(into, m, base);
       this.map.delete(fromId);
     });
   }
@@ -433,7 +512,7 @@ export class NoteModel {
     const x = this._ytext(id);
     const d = diffText(x.toString(), b.text);
     if (d.del) x.delete(d.at, d.del);
-    if (d.ins) x.insert(d.at, d.ins);
+    put(x, d.at, d.ins);
   }
 
   // ---------- history ----------
@@ -479,5 +558,6 @@ export function plainOf(b) {
   // What the block holds of its own comes after the unknown fields, so those can't overwrite it.
   const e = extras(b.e, b.type) || {};
   if (!known(b.type)) return { ...e, id: b.id, type: b.type };
-  return { ...e, id: b.id, type: b.type, text: typeof b.text === 'string' ? b.text : '', ...(b.checked ? { checked: true } : {}), ...(b.indent ? { indent: level(b.indent) } : {}) };
+  const runs = (k) => (Array.isArray(b[k]) && b[k].length ? { [k]: b[k].map((r) => [r[0], r[1]]) } : {});
+  return { ...e, id: b.id, type: b.type, text: typeof b.text === 'string' ? b.text : '', ...runs('hide'), ...runs('show'), ...(b.checked ? { checked: true } : {}), ...(b.indent ? { indent: level(b.indent) } : {}) };
 }

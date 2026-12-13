@@ -356,7 +356,7 @@ window.Inbox = (() => {
       case 'friend': return friendTitle(it);
       case 'stack': return stackTitle(it);
       case 'goal': return t('inbox.goal.title');
-      case 'noteInvite': return t('inbox.noteInvite.title', { name: who(it.inv.owner).name, title: it.inv.title || t('inbox.noteInvite.fallback') });
+      case 'noteInvite': return t('inbox.noteInvite.title', { name: who(it.inv.owner).name, title: veilNote(it.inv.title) || t('inbox.noteInvite.fallback') });
     }
     return '';
   }
@@ -608,12 +608,16 @@ window.Inbox = (() => {
       `<div class="nf-next" style="margin-top:1.25rem">${I18N.html('inbox.goal.line', { h })}<div class="nf-bar-xp" style="--m:var(--accent-rgb)"><i style="width:100%"></i></div></div>` +
       `<div class="nf-actions">${button('glass', 'board', t('inbox.board'))}</div>`;
   }
+  // A shared note's name shows its passwords and keys as dots, as the notes do (notes-secrets.js).
+  function veilNote(title) {
+    return window.notesSecrets ? window.notesSecrets.veil(title || '') : title;
+  }
   // No account on this computer (only a hacker name): a shared note's invite waits, and opening it asks for the sign-in.
   const guest = () => window.Account?.state?.()?.signedIn === false;
   // A shared note's invite: who shared it, who else is in it, and the two answers.
   function noteInviteSheet(it) {
     const n = it.inv, people = (n.members || []).filter((m) => !m.owner).map((m) => (m.invited ? t('inbox.noteInvite.invited', { name: m.name }) : m.name));
-    return eyebrow(it, t('inbox.noteInvite.eyebrow')) + `<h2 class="nf-note-title nf-top">${esc(n.title || t('inbox.noteInvite.untitled'))}</h2>` +
+    return eyebrow(it, t('inbox.noteInvite.eyebrow')) + `<h2 class="nf-note-title nf-top">${esc(veilNote(n.title) || t('inbox.noteInvite.untitled'))}</h2>` +
       `<p class="nf-note-body">${esc(t('inbox.noteInvite.wants', { name: who(n.owner).name }))} ` +
       `${people.length ? `${esc(t('inbox.noteInvite.also', { names: names(people) }))} ` : ''}${esc(t('inbox.noteInvite.accept'))}</p>` +
       `<p class="nf-note-body">${esc(t('inbox.noteInvite.stored'))}</p>` +
