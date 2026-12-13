@@ -429,6 +429,8 @@ enum Git {
         let byId = Dictionary(src.sessions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for (file, editors) in src.written {
             guard let dir = existingFolder(of: file), let root = repoRoot(dir) else { continue }
+            // The repo is in even when no listed session wrote the file (Codex's apply_patch: Codex has no card here), as on Windows.
+            join(root, nil)
             for id in editors { if let S = byId[id] { join(root, S) } }
         }
         for dir in src.terminals {
