@@ -757,7 +757,8 @@
     return !!app && !app.classList.contains('git-mode') && !app.classList.contains('cloud-mode') && !document.querySelector('.askbox, #cloudui .menu');
   };
   const focusSearch = () => {
-    if (!searchable()) return;
+    // On Friends it's the search over your friends (cloud.js).
+    if (!searchable()) return void window.Cloud?.findFriends?.();
     if (document.documentElement.classList.contains('chats-closed')) setClosed(false, true);
     input.focus();
     input.select();
