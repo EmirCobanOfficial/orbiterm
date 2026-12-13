@@ -305,14 +305,7 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
       askApp('loadY', { id: n.id }).then((r) => {
         if (r && typeof r.b64 === 'string') ydocs.set(n.id, NS.unb64(r.b64));
         else ydocs.delete(n.id);
-        if (cur === n && model && placeholder) {
-          const keepBlocks = n.blocks;
-          bind(n);
-          n.blocks = keepBlocks;
-          render(null);
-          // The copy drawn meanwhile was not editable (placeholder); its elements are kept by render, so editing comes back here.
-          if (!placeholder && !part) setEditable(true);
-        }
+        if (cur === n && model && placeholder) refill(n);
       });
     }
     kept = JSON.stringify(plain(blocks));
@@ -325,6 +318,16 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
     // note couldn't be written in until it was opened in its window. They're written in again here. Windows only for now.
     if (held && !placeholder && !MAC) setEditable(true);
     paintShare();
+  }
+
+  // The shared note drawn from its last kept copy (placeholder) is bound again now that its document is read.
+  function refill(n) {
+    const keepBlocks = n.blocks;
+    bind(n);
+    n.blocks = keepBlocks;
+    render(null);
+    // The copy drawn meanwhile was not editable (placeholder); its elements are kept by render, so editing comes back here.
+    if (!placeholder && !part) setEditable(true);
   }
 
   // Every note goes to the app, one write after the other. One the app couldn't keep goes again with the next, and the
@@ -400,7 +403,8 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
   // small page is drawn again too (the rest of the board waits for the note to be kept).
   function liveName() {
     stamp();
-    const tile = board && boardOn ? board.querySelector(`.np-tile[data-id="${CSS.escape(cur.id)}"]`) : null;
+    // A skeleton (its document on its way) has no name or small page to follow yet.
+    const tile = board && boardOn ? board.querySelector(`.np-tile[data-id="${CSS.escape(cur.id)}"]:not(.np-skel)`) : null;
     if (!tile) return;
     const name = nameOf(cur);
     const tag = tile.querySelector('.np-name');
@@ -1450,6 +1454,7 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
   const askFirstError = (errors) => errors && errors.length && tellUser(fileSay(errors[0]));
   // "/file": the app's own file picker (the page never sees a path).
   async function pickFiles(b) {
+    await capsReady;
     if (!canFiles) return tellUser(tr('notes.file.notHereYet'));
     const r = await askApp('attPick');
     if (!r) return;
@@ -1458,6 +1463,7 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
   }
   // Files dropped or pasted: read here (a File can't be given to the app by path) and handed over one at a time.
   async function addFileObjects(list, afterId) {
+    await capsReady;
     if (!canFiles) return tellUser(tr('notes.file.notHereYet'));
     const added = [];
     const errors = [];
@@ -4903,6 +4909,14 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
       : '';
     // The note coming down is drawn hidden in its place until its copy is there.
     const coming = landing && landing.id === n.id ? ' np-coming' : '';
+    // A shared note whose document is on its way: bars where its name and lines will be, in its own place and size.
+    if (skel.has(n.id))
+      return (
+        `<section class="panel np-tile np-skel${n === cur || open ? ' cur' : ''}${coming}" role="listitem" tabindex="0" data-id="${esc(n.id)}" aria-busy="true" aria-label="${esc(tr('notes.tile.loading'))}">` +
+        `<header><span class="np-sk np-sk-name"></span>${shared}</header>` +
+        `<div class="body np-mini" aria-hidden="true"><span class="np-sk"></span><span class="np-sk"></span><span class="np-sk np-sk-short"></span></div>` +
+        '</section>'
+      );
     return (
       `<section class="panel np-tile${n === cur || open ? ' cur' : ''}${coming}" role="listitem" tabindex="0" data-id="${esc(n.id)}" aria-label="${esc(nameOf(n))}">` +
       `<header><span class="tag np-name" title="${esc(nameOf(n) === n.name ? NAME_HINT : nameOf(n))}">${esc(nameOf(n))}</span>` +
@@ -5105,17 +5119,28 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
   // The documents of the shared notes, read from the app before the notes are bound (a note is bound at once, and is not
   // made again from its blocks: that would give it new places the others don't have).
   async function prefetchY(list) {
+    // Local notes alone don't wait for the app's sync answer to show.
+    if (!list.some((n) => n && n.shared)) return;
     await capsReady;
     if (!canShare) return;
     await Promise.all(
       list.filter((n) => n && n.shared && NS.validId(n.id)).map((n) =>
         askApp('loadY', { id: n.id }).then((r) => {
+          // Read while the notes were already in use (the dashboard binds them first): a page that read or wrote the document
+          // meanwhile, or the window that took the note, has a newer one than this answer.
+          if (ydocFresh.has(n.id) || out.has(n.id)) return;
           if (r && typeof r.b64 === 'string') ydocs.set(n.id, NS.unb64(r.b64));
           ydocFresh.add(n.id);
         }),
       ),
     );
   }
+  // The board's shared notes drawn as a skeleton until their first visit (peekShared) ends, whatever its end (offline, an error,
+  // its time up), or SKEL_MS at most: never for good. Local notes have none.
+  const skel = new Set();
+  const SKEL_MS = 8000;
+  const unskel = (id) => skel.delete(id) && drawBoard();
+  const unskelAll = () => skel.size && (skel.clear(), drawBoard());
   let yTimer = 0;
   const ydocFresh = new Set(); // notes whose document this page has read or written itself (another page may write it otherwise)
   // The live note's document goes to the app's file; the answer comes when it's kept. What is kept is also what a later bind reads.
@@ -5764,7 +5789,7 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
   function paintShare() {
     const n = cur;
     // A note out in its window is shared from there (the window holds its document and its line).
-    const on = SHARE_UI && canShare && !!n && (WINDOW || !out.has(n.id));
+    const on = SHARE_UI && ready && canShare && !!n && (WINDOW || !out.has(n.id));
     const sh = on && n.shared;
     host.classList.toggle('sh-on', !!sh);
     shBtn.hidden = shSep.hidden = !on;
@@ -6188,7 +6213,7 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
   let sheetEl = null;
   let sheetMode = null; // { chosen: Set, query, risky, friends, busy, error, confirm, signed }
   function openSheet() {
-    if (!cur || !canShare || sheetEl || (!WINDOW && out.has(cur.id))) return;
+    if (!ready || !cur || !canShare || sheetEl || (!WINDOW && out.has(cur.id))) return;
     sheetEl = document.createElement('div');
     avFailed.clear();
     sheetEl.className = 'sh-sheet';
@@ -6606,8 +6631,11 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
   function viewToNote(v) {
     return { v: VERSION, id: v.id, name: nextName(), created: Date.now(), at: Date.now(), blocks: [], ...sharedKeep({ ...v, mine: false, me: myId() }) };
   }
-  function addShared(v) {
-    if (WINDOW || !canShare || !v || !UUID.test(String(v.id)) || v.pending) return;
+  async function addShared(v) {
+    if (WINDOW || !v || !UUID.test(String(v.id)) || v.pending) return;
+    // Local notes are usable before the app's sync answer and the stored list: an invite waits for both.
+    await Promise.all([isLoaded, capsReady]);
+    if (!canShare) return;
     const had = notes.find((n) => n.id === v.id || (n.shared && n.shared.id === v.id));
     if (had) return setMeta(had, { members: v.members, ai: v.ai });
     const n = keepNote(viewToNote(v));
@@ -6631,6 +6659,7 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
   // The server's list, once the line is (re)connected: what happened while it was down (a removal, a new note).
   async function reconcile() {
     await isLoaded;
+    await capsReady;
     if (WINDOW || !canShare) return;
     // Only notes that were shared before the question was asked can be told gone by its answer, and only for the account that
     // is signed in now (after a sign-out nothing of the other account's is touched).
@@ -6694,7 +6723,7 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
   function peekShared(n) {
     if (WINDOW || !n || !n.shared || peekQueue.includes(n)) return;
     const acct = window.Social?.state?.()?.me?.id;
-    if (acct && n.shared.me && n.shared.me !== acct) return;
+    if (acct && n.shared.me && n.shared.me !== acct) return unskel(n.id);
     peekQueue.push(n);
     runPeeks();
   }
@@ -6704,7 +6733,10 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
     while (peekQueue.length) {
       const n = peekQueue.shift();
       await capsReady;
-      if (!canShare || !notes.includes(n) || !n.shared || n === cur || out.has(n.id)) continue;
+      if (!canShare || !notes.includes(n) || !n.shared || n === cur || out.has(n.id)) {
+        unskel(n.id);
+        continue;
+      }
       await new Promise((done) => {
         askApp('loadY', { id: n.id }).then((r) => {
           const m = new NS.NoteModel([]);
@@ -6724,13 +6756,15 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
               drawBoard();
             }
             m.destroy();
+            unskel(n.id);
             done();
           };
           const prov = new NS.SharedProvider(m.doc, {
             quiet: true,
             ticket: ticketFor(n),
             on: {
-              status: (s) => s === 'live' && setTimeout(() => finish(true), 250),
+              // Offline: every kept copy is drawn meanwhile, as no other visit gets through either (this one goes on trying until its time is up).
+              status: (s) => (s === 'live' ? setTimeout(() => finish(true), 250) : s === 'offline' && unskelAll()),
               gone: (why) => (finish(false), dropShared(n.id, why)),
               error: () => finish(false),
             },
@@ -7384,6 +7418,8 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
         stamp();
         refocus();
         loaded();
+        // Local notes are drawn before the app says it can share: the Share button follows its answer.
+        capsReady.then(() => paintShare());
       });
     });
   } else if (STORE) {
@@ -7408,12 +7444,16 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
           return null;
         },
       )
-      .then((v) => (v && Array.isArray(v.notes) ? prefetchY(v.notes).then(() => v) : v))
       .then((v) => {
         ready = true;
         // The page's own only when the app has none and said so (not when it couldn't read its own just now).
         const carried = !v && !unsaved && before && Array.isArray(before.notes) && before.notes.length ? before : null;
+        // Drawn at once: local notes wait for nothing. A shared one is drawn from its last kept copy, not editable (placeholder),
+        // and on the board as a skeleton, until its document is read and the app has said it can share (below).
         loadAll(v || carried);
+        for (const n of notes) if (n.shared) skel.add(n.id);
+        if (skel.size) setTimeout(unskelAll, SKEL_MS);
+        const docs = Promise.all([capsReady, prefetchY(notes)]);
         render(null);
         stamp();
         drawBoard();
@@ -7422,8 +7462,15 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
         loaded();
         // The app opens the notes left out at the last quit, and says which are out (this page loaded again).
         if (NATIVE) toApp({ type: 'notesReady' });
-        // The shared notes' small pages are brought up to date, one after the other.
-        capsReady.then((ok) => ok && notes.forEach((n) => n.shared && peekShared(n)));
+        // The shared notes' small pages are brought up to date, one after the other; the Share button and invites follow the answer.
+        docs.then(() => {
+          // Bound before its document was read (or before the app could share): bound again with it, and its line opens.
+          if (canShare && cur && cur.shared && placeholder && !sync) refill(cur);
+          if (!canShare) skel.clear();
+          paintShare();
+          drawBoard();
+          if (canShare) notes.forEach((n) => n.shared && peekShared(n));
+        });
       });
   } else {
     loadAll(readHere());

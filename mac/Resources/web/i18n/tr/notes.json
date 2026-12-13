@@ -342,6 +342,7 @@
   "tile.empty": "boş",
   "tile.here": "{names} burada",
   "tile.inNote": "Şu an notta",
+  "tile.loading": "Paylaşılan not yükleniyor",
   "tile.noOne": "henüz kimse",
   "tile.open": "açık",
   "tile.pinned": "sabitli",

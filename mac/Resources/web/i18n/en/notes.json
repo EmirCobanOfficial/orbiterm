@@ -342,6 +342,7 @@
   "tile.empty": "empty",
   "tile.here": "{names} here",
   "tile.inNote": "In the note now",
+  "tile.loading": "Shared note, loading",
   "tile.noOne": "no one yet",
   "tile.open": "open",
   "tile.pinned": "pinned",
